@@ -1,0 +1,82 @@
+# The same steps as "Тестове" in README.md, on every push.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  klara:
+    name: Klara (C++)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what the build needs
+        run: sh install/install.sh --yes --no-sdk
+      - name: Fetch the Flutter engine
+        run: bash klara/tools/fetch-engine.sh release "$(awk '!/^#/ { print $2 }' klara/tools/engine-release.sha256 | tail -1)"
+      - name: Build
+        run: meson setup klara/build klara && ninja -C klara/build
+      - name: Test
+        run: meson test -C klara/build --print-errorlogs
+
+  pod:
+    name: Pod (Go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: Pod/go.mod
+          cache-dependency-path: Pod/go.sum
+      - name: Install the tools the tests use
+        run: sudo apt-get update && sudo apt-get install -y dbus squashfs-tools
+      - run: go vet ./...
+        working-directory: Pod
+      - run: go test -race ./...
+        working-directory: Pod
+
+  sora:
+    name: Sora and packages (Dart)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools the tests use
+        run: sudo apt-get update && sudo apt-get install -y dbus zip unzip xz-utils
+      - uses: actions/cache@v4
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('install/common.sh') }}
+      - name: Install Flutter
+        run: |
+          sh -c '. install/common.sh; install_flutter'
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build Skal, which its tests start
+        run: mkdir -p klara/build && g++ -std=c++20 -O1 -o klara/build/skal skal/skal.cc -lutil -pthread
+      - name: Get the packages
+        run: for d in sora packages/*/; do (cd "$d" && flutter pub get) || exit 1; done
+      - name: Analyze
+        run: flutter analyze --no-pub --no-fatal-infos sora packages
+      - name: Test
+        # All of them, also after one that fails.
+        run: |
+          failed=
+          for d in sora packages/*/; do
+            [ -d "$d/test" ] || continue
+            echo "::group::$d"
+            (cd "$d" && flutter test --no-pub) || failed="$failed $d"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::Failed:$failed"; exit 1; }

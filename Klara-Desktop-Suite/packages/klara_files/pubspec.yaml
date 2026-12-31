@@ -1,0 +1,23 @@
+name: klara_files
+description: Klara Klara Files - live desktop icons, file browser windows (Icons / List / Columns / Gallery) and Preview.
+version: 0.0.30
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.0.10
+  klara_core:
+    path: ../klara_core
+  klara_pod:
+    path: ../klara_pod
+  klara_ui:
+    path: ../klara_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

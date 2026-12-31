@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# Checks whether this computer is ready for Klara and gathers what is needed to
+# find a fault into one text file. It changes nothing, sends nothing and does
+# not need root.
+set -uo pipefail
+export LC_ALL=C
+
+usage() {
+	cat <<'U'
+klara-report [options]
+  -c, --check     only check and print the result, no file
+  -o, --out FILE  where the report goes (default: ~/klara-report-DATE.txt)
+  -h, --help      this text
+Exit status: 0, or 1 if something Klara cannot do without is missing.
+U
+}
+
+check_only=0 out=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-c | --check) check_only=1 ;;
+	-o | --out) [ $# -gt 1 ] || { usage >&2; exit 2; }; out="$2"; shift ;;
+	-h | --help) usage; exit 0 ;;
+	*) usage >&2; exit 2 ;;
+	esac
+	shift
+done
+out="${out:-$HOME/klara-report-$(date +%Y%m%d-%H%M%S).txt}"
+
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+[ "$(basename "$here")" != session ] || here=/usr/local/bin # run from the repository
+prefix="$(dirname "$here")"
+share="$prefix/share/klara" lib="$prefix/lib/klara"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+# A bus or a driver that hangs must not stop the report.
+try() { timeout 15 "$@" 2>/dev/null; }
+
+failures=0 warnings=0
+section() { printf '\n== %s\n' "$*"; }
+ok() { printf '[ ok ] %s\n' "$*"; }
+bad() { printf '[FAIL] %s\n' "$*"; failures=$((failures + 1)); }
+note() { printf '[warn] %s\n' "$*"; warnings=$((warnings + 1)); }
+info() { printf '       %s\n' "$*"; }
+
+system_names="$(try busctl --system --no-legend --no-pager list | awk '{ print $1 }')"
+user_names="$(try busctl --user --no-legend --no-pager list | awk '{ print $1 }')"
+on_system() { grep -qxF "$1" <<<"$system_names"; }
+on_user() { grep -qxF "$1" <<<"$user_names"; }
+
+# service NAME WHAT: a service on the system bus, running or ready to start
+service() { if on_system "$1"; then ok "$2"; else note "$2: $1 is missing"; fi; }
+
+check_system() {
+	section "System"
+	info "$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}"), Linux $(uname -r), $(uname -m)"
+	[ ! -r /proc/meminfo ] || info "memory: $(awk '/^MemTotal/ { printf "%.1f GB", $2 / 1048576 }' /proc/meminfo), processors: $(nproc)"
+	local virt
+	virt="$(try systemd-detect-virt)" || virt=
+	[ -z "$virt" ] || note "this is a virtual system ($virt), not a real computer"
+	info "session: ${XDG_CURRENT_DESKTOP:-none}, ${XDG_SESSION_TYPE:-no type}"
+	if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then ok "XDG_RUNTIME_DIR"; else bad "XDG_RUNTIME_DIR is missing: no logind session"; fi
+	if on_system org.freedesktop.login1; then ok "logind"; else bad "logind is missing: Klara cannot take the screen"; fi
+}
+
+check_installed() {
+	section "Klara"
+	local p f missing
+	for p in klara klara-session appd sessiond skal; do
+		if [ ! -x "$here/$p" ]; then bad "$here/$p is missing; run ./make.sh"; continue; fi
+		missing="$(try ldd "$here/$p" | awk '/not found/ { print $1 }' | sort -u | tr '\n' ' ')"
+		if [ -z "$missing" ]; then ok "$p"; else bad "$p does not find: $missing"; fi
+	done
+	for f in "$share/flutter_assets" "$share/icudtl.dat" "$lib/libflutter_engine.so"; do
+		[ -e "$f" ] || bad "$f is missing; run ./make.sh"
+	done
+	[ -e "$lib/libapp.so" ] || note "Sora is a debug build: slower"
+	[ ! -e "$here/klara" ] || info "installed on $(date -r "$here/klara" '+%Y-%m-%d %H:%M')"
+	if [ -e /usr/share/wayland-sessions/klara.desktop ]; then ok "in the list of sessions"; else bad "klara.desktop is missing: the login screen does not offer Klara"; fi
+	[ -e /etc/pam.d/klara ] || note "/etc/pam.d/klara is missing: the lock screen uses /etc/pam.d/login"
+	if have Xwayland; then ok "Xwayland"; else note "Xwayland is missing: X11 programs (Spotify, Steam) will not run"; fi
+	compgen -G "$lib/qt/styles/*.so" >/dev/null || note "no Klara look for Qt programs"
+}
+
+check_graphics() {
+	section "Graphics"
+	local card driver render=0 connected=0 c
+	for card in /sys/class/drm/card*; do
+		[[ "$(basename "$card")" =~ ^card[0-9]+$ ]] || continue
+		driver="$(basename "$(readlink -f "$card/device/driver" 2>/dev/null)" 2>/dev/null)"
+		info "$(basename "$card"): ${driver:-unknown driver}"
+		if [ "$driver" = nvidia ]; then
+			case "$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null)" in
+			Y) ok "nvidia-drm modeset" ;;
+			"") note "cannot read whether nvidia-drm.modeset is on; Klara needs it" ;;
+			*) bad "nvidia-drm.modeset is off: add nvidia-drm.modeset=1 to the kernel options" ;;
+			esac
+		fi
+	done
+	for c in /dev/dri/renderD*; do [ ! -e "$c" ] || render=$((render + 1)); done
+	if [ "$render" -gt 0 ]; then ok "graphics acceleration ($render)"; else bad "no /dev/dri/renderD*: no driver for the graphics card"; fi
+	for c in /sys/class/drm/card*-*; do
+		[ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+		connected=$((connected + 1))
+		info "$(basename "$c"): $(head -n1 "$c/modes" 2>/dev/null)"
+	done
+	if [ "$connected" -gt 0 ]; then ok "screens: $connected"; else note "no connected screen found"; fi
+	! have lspci || try lspci | grep -iE 'vga|3d|display' | sed 's/^/       /'
+}
+
+check_devices() {
+	section "Devices"
+	if grep -qi touchpad /proc/bus/input/devices 2>/dev/null; then ok "touchpad"; else info "no touchpad"; fi
+	if compgen -G "/sys/class/backlight/*" >/dev/null; then ok "screen brightness"; else info "no brightness control (normal for a desktop computer)"; fi
+	local c n=0
+	for c in /dev/i2c-*; do [ ! -w "$c" ] || n=$((n + 1)); done
+	if ! have ddcutil; then note "ddcutil is missing: no brightness of external monitors"
+	elif [ "$n" -gt 0 ]; then ok "brightness of external monitors ($n ways to them)"
+	else note "brightness of external monitors: no /dev/i2c-* that this person may use; restart after installing ddcutil"; fi
+	if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then ok "battery"; else info "no battery"; fi
+	if grep -qw mem /sys/power/state 2>/dev/null; then ok "sleep: $(cat /sys/power/mem_sleep 2>/dev/null)"; else note "this computer cannot sleep"; fi
+	if [ -e /dev/fuse ] && { have fusermount3 || have fusermount; }; then ok "FUSE, for AppImage"; else note "FUSE is missing: AppImage programs will not run"; fi
+}
+
+check_services() {
+	section "Services"
+	service org.freedesktop.NetworkManager "network"
+	if on_system org.freedesktop.NetworkManager && have nmcli; then
+		try nmcli -t -f TYPE,STATE device | sed 's/^/       /'
+		compgen -G "/usr/lib*/NetworkManager/VPN/*openvpn*" >/dev/null || info "no OpenVPN plugin (WireGuard works without it)"
+	fi
+	service org.bluez "Bluetooth"
+	service org.freedesktop.UPower "battery and power"
+	service org.freedesktop.UDisks2 "USB drives"
+	service org.freedesktop.Accounts "accounts"
+	service org.freedesktop.PolicyKit1 "polkit"
+	if [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native" ]; then ok "sound"; else note "no sound server (pipewire-pulse)"; fi
+	if on_user org.freedesktop.portal.Desktop; then ok "portal"; else note "xdg-desktop-portal is missing: no file chooser and screen sharing for Flatpak and browsers"; fi
+	case ":${XDG_CURRENT_DESKTOP:-}:" in
+	*:Klara:*)
+		for n in org.klara.Apps1 org.klara.Session1 org.freedesktop.Notifications; do
+			if on_user "$n"; then ok "$n"; else bad "$n does not answer in this Klara session"; fi
+		done
+		;;
+	*) info "not in a Klara session now, so its own services are not checked" ;;
+	esac
+}
+
+check_crashes() {
+	section "Crashes"
+	local f
+	for f in /var/crash/*{klara,skal,appd,sessiond,Xwayland}*.crash; do # Ubuntu
+		[ ! -e "$f" ] || note "$(date -r "$f" '+%Y-%m-%d %H:%M') $(basename "$f")"
+	done
+	if ! have coredumpctl; then info "coredumpctl is missing (package systemd-coredump); crashes are not kept"; return; fi
+	local list
+	list="$(try coredumpctl list --no-pager --no-legend --since=-14days | grep -E '/(klara|skal|appd|sessiond|Xwayland)( |$)' | tail -n 20)"
+	if [ -z "$list" ]; then ok "none of Klara in the last 14 days"; else note "in the last 14 days:"; sed 's/^/       /' <<<"$list"; fi
+}
+
+checks() {
+	check_system
+	check_installed
+	check_graphics
+	check_devices
+	check_services
+	check_crashes
+	section "Result"
+	echo "$failures failed, $warnings warnings"
+}
+
+# journal LINES ARGS...
+journal() {
+	local lines="$1" text
+	shift
+	text="$(try journalctl --no-pager -q -o short-precise -n "$lines" "$@")"
+	echo "${text:-(nothing)}"
+}
+
+logs() {
+	local boot p
+	for boot in 0 -1; do
+		section "Log of Klara, $([ "$boot" = 0 ] && echo "this start of the computer" || echo "the start before")"
+		# By program too: an older klara-session left it to the login manager.
+		journal 3000 -b "$boot" SYSLOG_IDENTIFIER=klara-session SYSLOG_IDENTIFIER=klara-greeter + _COMM=klara _COMM=sessiond _COMM=appd
+		section "Log of the kernel: graphics and sleep, $([ "$boot" = 0 ] && echo "this start" || echo "the start before")"
+		try journalctl --no-pager -q -k -b "$boot" -o short-precise |
+			grep -iE 'drm|amdgpu|i915|nouveau|nvidia|gpu|PM: |segfault|out of memory|oom-kill' | tail -n 400
+	done
+	! have coredumpctl || for p in klara sessiond appd skal; do
+		section "Last crash of $p"
+		try coredumpctl info --no-pager -1 "$here/$p" | head -n 150 || true
+	done
+}
+
+# Whoever reads the report does not need to know whose computer it is.
+sed_quote() { sed 's/[][\\.*^$|]/\\&/g' <<<"$1"; }
+anonymous() {
+	local me host args=()
+	me="$(id -un)" host="$(uname -n)"
+	args+=(-e "s|$(sed_quote "$HOME")|~|g")
+	[ "$me" = root ] || args+=(-e "s|\\b$(sed_quote "$me")\\b|USER|g")
+	[ -z "$host" ] || [ "$host" = localhost ] || args+=(-e "s|\\b$(sed_quote "$host")\\b|HOST|g")
+	sed -E "${args[@]}" \
+		-e 's/\b([0-9A-Fa-f]{2}[:_-]){5}[0-9A-Fa-f]{2}\b/MAC/g' \
+		-e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/IP/g' \
+		-e 's/\b([0-9A-Fa-f]{1,4}:){3,7}(:?[0-9A-Fa-f]{1,4})\b/IP/g' \
+		-e 's/\b[0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?/IP/g' \
+		-e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/EMAIL/g'
+}
+
+if [ "$check_only" = 1 ]; then
+	checks
+	[ "$failures" = 0 ]
+	exit
+fi
+
+umask 077
+tmp="$(mktemp)" || exit 2
+trap 'rm -f "$tmp"' EXIT
+checks >"$tmp"
+cat "$tmp"
+{
+	echo "Klara report, $(date '+%Y-%m-%d %H:%M %z')"
+	cat "$tmp"
+	logs
+} | anonymous >"$out" || { echo "cannot write $out" >&2; exit 2; }
+cat <<N
+
+The report is in $out
+Your name, the name of the computer and network addresses are taken out, but
+titles and names of files can remain in the logs. Look through it before you
+send it to anyone.
+N
+[ "$failures" = 0 ]

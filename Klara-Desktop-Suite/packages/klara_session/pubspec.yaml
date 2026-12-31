@@ -1,0 +1,19 @@
+name: klara_session
+description: Session side of Klara - lock, power, accounts, polkit questions (sessiond) and the greetd login client.
+version: 0.0.30
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dbus: ^0.8.1
+  klara_pod:
+    path: ../klara_pod
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

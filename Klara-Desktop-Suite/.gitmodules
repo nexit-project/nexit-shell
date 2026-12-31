@@ -1,0 +1,4 @@
+[submodule "assets/icons"]
+	path = assets/icons
+	url = https://github.com/PapirusDevelopmentTeam/papirus-icon-theme.git
+	shallow = true

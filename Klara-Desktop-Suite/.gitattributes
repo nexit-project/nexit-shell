@@ -1,0 +1,5 @@
+# These run or are installed on Linux, where CRLF breaks them.
+*.sh text eol=lf
+*.py text eol=lf
+/session/** text eol=lf
+/style/** text eol=lf

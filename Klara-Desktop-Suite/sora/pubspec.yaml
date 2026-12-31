@@ -1,0 +1,45 @@
+name: sora
+description: "Sora - the Klara desktop shell: wallpaper, windows, Pane and Dock in one Flutter tree."
+publish_to: 'none'
+version: 0.0.30
+
+environment:
+  sdk: ^3.10.8
+
+dependencies:
+  flutter:
+    sdk: flutter
+  klara_applets:
+    path: ../packages/klara_applets
+  klara_freedesktop:
+    path: ../packages/klara_freedesktop
+  klara_core:
+    path: ../packages/klara_core
+  klara_ui:
+    path: ../packages/klara_ui
+  klara_dock:
+    path: ../packages/klara_dock
+  klara_pane:
+    path: ../packages/klara_pane
+  klara_files:
+    path: ../packages/klara_files
+  klara_wayland:
+    path: ../packages/klara_wayland
+  klara_pod:
+    path: ../packages/klara_pod
+  klara_session:
+    path: ../packages/klara_session
+  klara_skal:
+    path: ../packages/klara_skal
+
+dev_dependencies:
+  dbus: ^0.8.1
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # Subset of the Papirus icon theme (GPL-3.0, see assets/icons/LICENSE-Papirus)
+    - assets/icons/

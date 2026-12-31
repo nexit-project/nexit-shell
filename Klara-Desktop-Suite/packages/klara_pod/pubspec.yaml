@@ -1,0 +1,17 @@
+name: klara_pod
+description: Client of Klara Pod (appd) - the AppImage catalog, launching, installing and app events over D-Bus.
+version: 0.0.30
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dbus: ^0.8.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

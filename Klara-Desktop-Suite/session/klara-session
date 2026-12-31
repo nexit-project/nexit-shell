@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The Klara desktop of one person, from log in to log out. Started by greetd
+# (see klara-greeter) or by any other login manager (klara.desktop).
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../share/klara/klara-env.sh"
+
+to_journal klara-session "$@"
+
+export XDG_CURRENT_DESKTOP=Klara XDG_SESSION_DESKTOP=klara XDG_SESSION_TYPE=wayland
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ "$(uname -s)" = FreeBSD ]; then
+	# pam_xdg makes one, but not every login goes through it.
+	XDG_RUNTIME_DIR="/tmp/klara-runtime-$(id -u)"
+	mkdir -m 700 "$XDG_RUNTIME_DIR" 2>/dev/null
+	# Somebody else may have been faster.
+	if [ -L "$XDG_RUNTIME_DIR" ] || [ "$(stat -f '%u %Lp' "$XDG_RUNTIME_DIR")" != "$(id -u) 700" ]; then
+		echo "klara-session: $XDG_RUNTIME_DIR belongs to somebody else" >&2
+		exit 1
+	fi
+	export XDG_RUNTIME_DIR
+fi
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+	echo "klara-session: XDG_RUNTIME_DIR is not set; log in through PAM (logind)" >&2
+	exit 1
+fi
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ ! -S "$XDG_RUNTIME_DIR/bus" ] && command -v dbus-run-session >/dev/null; then
+	exec dbus-run-session -- "$0" "$@"
+fi
+
+# The daemons run inside the login session, so they end with it. One that
+# crashes comes back: without sessiond a locked screen could not be opened.
+pids=()
+keep() {
+	(
+		child=
+		trap 'trap - TERM; [ -z "$child" ] || kill "$child" 2>/dev/null; exit 0' TERM
+		while :; do
+			"$here/$1" & child=$!
+			wait "$child" && exit 0 # stopped on purpose
+			sleep 1 & child=$!
+			wait "$child"
+		done
+	) &
+	pids+=($!)
+}
+# GTK and Qt programs in the look of the desktop, also those the daemons start.
+style="$share/style" qt_plugins="$(dirname "$here")/lib/klara/qt"
+. "$style/klara-style.sh"
+style_vars="DCONF_PROFILE QT_PLUGIN_PATH QT_STYLE_OVERRIDE QT_QPA_PLATFORM MOZ_ENABLE_WAYLAND"
+cleanup() {
+	[ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null
+	wait 2>/dev/null
+	klara_style_end
+	# Not for the next desktop, if systemd of this person goes on.
+	! command -v systemctl >/dev/null || systemctl --user unset-environment $style_vars 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 143' TERM HUP INT
+klara_style_begin
+for d in appd sessiond; do
+	[ -x "$here/$d" ] && keep "$d"
+done
+
+# Programs started by D-Bus or systemd have to find this screen too.
+run_klara -s 'command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID '"$style_vars" "$@" &   # its own process: exec replaces the subshell
+klara=$!
+pids+=("$klara")
+wait "$klara"

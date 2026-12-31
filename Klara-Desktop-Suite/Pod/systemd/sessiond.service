@@ -1,0 +1,13 @@
+[Unit]
+Description=Klara session: lock screen, power, accounts
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.klara.Session1
+ExecStart=%h/.local/bin/sessiond
+Restart=on-failure
+# PAM needs the setuid unix_chkpwd: no NoNewPrivileges here.
+
+[Install]
+WantedBy=graphical-session.target
