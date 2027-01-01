@@ -13,7 +13,7 @@ using namespace Qt::StringLiterals;
 template<class T> T finish(Task<T> task)
 {
     while (!task.done()) QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
-    return detail::Wait<T>(task.operator co_await()).await_resume();
+    return task.operator co_await().await_resume();
 }
 
 class FileOpsTest : public QObject {
