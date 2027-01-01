@@ -1,0 +1,12 @@
+# clang and lld, version KLARA_LLVM if given (21 for clang++-21).
+set(KLARA_LLVM "$ENV{KLARA_LLVM}" CACHE STRING "Version suffix of the LLVM tools")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES KLARA_LLVM)
+set(_suffix "")
+if(KLARA_LLVM)
+    set(_suffix "-${KLARA_LLVM}")
+endif()
+set(CMAKE_C_COMPILER clang${_suffix})
+set(CMAKE_CXX_COMPILER clang++${_suffix})
+foreach(kind EXE SHARED MODULE)
+    set(CMAKE_${kind}_LINKER_FLAGS_INIT "-fuse-ld=lld")
+endforeach()

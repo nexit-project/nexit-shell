@@ -1,0 +1,8 @@
+foreach(name shell_test layout_test switcher_test dock_test)
+    qt_add_executable(${name} ${name}.cpp)
+    target_link_libraries(${name} PRIVATE nexit-core Qt6::Test)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endforeach()
+target_sources(switcher_test PRIVATE ../src/ui/window_switcher.cpp ../src/ui/window_switcher.h)
+target_sources(dock_test PRIVATE ../src/ui/dock_model.cpp ../src/ui/dock_model.h)

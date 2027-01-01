@@ -1,0 +1,91 @@
+import QtQuick
+
+// A panel of Klara Glass: what is behind it, blurred and bent at the edge like
+// in a lens, a soft tint and light on the rim.
+//
+// Over the bare wallpaper ready pictures of it are used. Over anything else
+// what is really there is blurred.
+Item {
+    id: root
+
+    property real radius: 16
+    property real blurSigma: 24
+    property color tint: Theme.glass
+    property real elevation: 1 // 0: no shadow
+    property var plain: null    // a colour: nothing else is behind, as in a window
+    property Item behind: Stage.scene // menus and panels: Stage.desktop
+
+    readonly property real _alpha: Math.min(1, 0.22 + (1 - Theme.transparency) * 0.68)
+    readonly property bool _bare: plain === null && probe.bare && Stage.softWallpaper !== null
+
+    BoxShadow {
+        visible: root.elevation > 0
+        blurRadius: 24 * root.elevation
+        offsetY: 8 * root.elevation
+        radius: root.radius
+        color: Qt.rgba(0, 0, 0, 0.12 * root.elevation)
+    }
+
+    GlassProbe {
+        id: probe
+        anchors.fill: parent
+        visible: !Theme.reduceTransparency
+    }
+
+    Loader {
+        id: blur
+        active: root.plain === null && !root._bare && !Theme.reduceTransparency && root.behind !== null && probe.sceneRect.width > 0
+        sourceComponent: BlurredRegion {
+            // Some room around, or the edge would blur with nothing.
+            readonly property real room: root.blurSigma * 3
+            readonly property real l: Math.max(0, Math.floor(probe.sceneRect.x - room))
+            readonly property real t: Math.max(0, Math.floor(probe.sceneRect.y - room))
+            target: root.behind
+            sigma: root.blurSigma
+            region: Qt.rect(l, t,
+                            Math.max(4, Math.min(target.width, Math.ceil(probe.sceneRect.right + room)) - l),
+                            Math.max(4, Math.min(target.height, Math.ceil(probe.sceneRect.bottom + room)) - t))
+        }
+    }
+
+    Loader {
+        id: flat
+        active: root.plain !== null
+        sourceComponent: ShaderEffectSource {
+            visible: false
+            sourceItem: Rectangle { width: 4; height: 4; color: root.plain }
+        }
+    }
+
+    ShaderEffect {
+        anchors.fill: parent
+        visible: !Theme.reduceTransparency && (root.plain !== null || root._bare || blur.item !== null)
+
+        property real radius: Math.min(root.radius, width / 2, height / 2)
+        property real tintEnd: root._alpha
+        property real rim: Theme.dark ? 0.45 : 0.9
+        property size size: Qt.size(width, height)
+        readonly property rect from: root._bare || !blur.item ? Qt.rect(0, 0, Stage.softWallpaper?.width ?? 1, Stage.softWallpaper?.height ?? 1) : blur.item.region
+        property vector2d origin: Qt.vector2d(probe.sceneRect.x - from.x, probe.sceneRect.y - from.y)
+        property vector2d onScreen: Qt.vector2d(width > 0 ? probe.sceneRect.width / width : 1, height > 0 ? probe.sceneRect.height / height : 1)
+        property vector2d backdrop: Qt.vector2d(from.width, from.height)
+        // Not a colour: that would be multiplied with its alpha.
+        property vector4d tint: Qt.vector4d(root.tint.r, root.tint.g, root.tint.b, Math.min(1, root._alpha + 0.1))
+        property real shade: 0.12 * root.elevation
+        property real bare: root._bare ? 1 : 0
+        property var soft: flat.item ? flat.item : root._bare || !blur.item ? Stage.softWallpaper : blur.item.result
+        property var clear: Stage.clearWallpaper
+        fragmentShader: "qrc:/shaders/glass.frag.qsb"
+    }
+
+    // Reduce Transparency.
+    Rectangle {
+        anchors.fill: parent
+        visible: Theme.reduceTransparency
+        radius: root.radius
+        color: root.tint
+        border.width: 0.5
+        border.pixelAligned: false
+        border.color: Theme.dark ? "#1affffff" : "#1a000000"
+    }
+}

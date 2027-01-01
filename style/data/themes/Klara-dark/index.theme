@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Klara Dark
+Comment=GTK programs in the look of the Klara desktop
+
+[X-GNOME-Metatheme]
+GtkTheme=Klara-dark
+ButtonLayout=close,minimize,maximize:

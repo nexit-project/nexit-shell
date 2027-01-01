@@ -1,0 +1,90 @@
+#include "core/simulated_shell.h"
+#include "dev_driver.h"
+#include "sora.h"
+#include "ui/icons.h"
+#include "ui/wallpaper.h"
+#ifdef KLARA_WAYLAND
+#include "wayland/desktop_apps.h"
+#include "wayland/wayland_shell.h"
+#endif
+
+#include <QDir>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QScopeGuard>
+#include <QSocketNotifier>
+#include <QThreadPool>
+
+#include <csignal>
+#include <memory>
+#include <unistd.h>
+
+namespace {
+
+int s_signal[2];
+
+/// Ending a session by signal tidies up like leaving it does.
+void quitOnSignals(QObject *parent)
+{
+    if (::pipe(s_signal) != 0) return;
+    auto *notifier = new QSocketNotifier(s_signal[0], QSocketNotifier::Read, parent);
+    QObject::connect(notifier, &QSocketNotifier::activated, parent, [] { QCoreApplication::quit(); });
+    for (const int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, [](int) { [[maybe_unused]] const auto n = ::write(s_signal[1], "q", 1); });
+}
+
+/// The first of these folders that is there: in the build, installed, or the
+/// one in the sources.
+[[maybe_unused]] QString folder(const QStringList &places)
+{
+    for (const auto &p : places)
+        if (const QString dir = QDir::cleanPath(QCoreApplication::applicationDirPath() + u'/' + p); QDir(dir).exists()) return dir;
+    return places.last();
+}
+
+/// With --wayland (or KLARA_COMPOSITOR=1) programs run in the windows, else
+/// they are only simulated.
+std::unique_ptr<nexit::SimulatedShell> makeShell()
+{
+#ifdef KLARA_WAYLAND
+    if (QCoreApplication::arguments().contains(QStringLiteral("--wayland")) || qEnvironmentVariableIntValue("KLARA_COMPOSITOR") == 1) {
+        auto catalog = nexit::klaraCatalog();
+        const auto pinned = nexit::klaraPinned(catalog);
+        const QString style = folder({QStringLiteral("../share/klara/style"), QStringLiteral(KLARA_SOURCE_STYLE)});
+        const QString plugins = folder({QStringLiteral("../plugins"), QStringLiteral("../lib/klara/plugins")});
+        return std::make_unique<nexit::WaylandShell>(std::move(catalog), pinned, style, plugins);
+    }
+#endif
+    return std::make_unique<nexit::SimulatedShell>(nexit::demoCatalog(), nexit::demoPinned());
+}
+
+} // namespace
+
+int main(int argc, char *argv[])
+{
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName(QStringLiteral("klara"));
+
+    quitOnSignals(&app);
+    const auto shell = makeShell();
+    nexit::Sora sora(shell.get());
+    nexit::FilesService files(shell.get());
+    sora.setFiles(&files);
+    // What still runs on other threads ends before the program does.
+    const auto wait = qScopeGuard([] { QThreadPool::globalInstance()->waitForDone(); });
+
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("icon"), new nexit::IconProvider);
+    engine.addImageProvider(QStringLiteral("wallpaper"), new nexit::WallpaperProvider);
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    engine.loadFromModule("Klara", "Main");
+#ifdef KLARA_WAYLAND
+    if (auto *wayland = qobject_cast<nexit::WaylandShell *>(shell.get()); wayland && !engine.rootObjects().isEmpty()) {
+        wayland->setWindow(qobject_cast<QQuickWindow *>(engine.rootObjects().first()));
+        sora.surfaces = [wayland](int id) { return wayland->clientOf(id); };
+    }
+#endif
+    if (const QString script = qEnvironmentVariable("KLARA_SCRIPT"); !script.isEmpty() && !engine.rootObjects().isEmpty())
+        new nexit::DevDriver(qobject_cast<QQuickWindow *>(engine.rootObjects().first()), script, &app);
+    return QGuiApplication::exec();
+}
