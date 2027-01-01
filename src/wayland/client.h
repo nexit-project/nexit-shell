@@ -1,5 +1,7 @@
 #pragma once
 
+#include "programs.h"
+
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QWaylandQuickItem>
@@ -42,6 +44,10 @@ class Client : public QObject {
     Q_PROPERTY(QWaylandSurface *surface READ surface NOTIFY gone)
     Q_PROPERTY(QRect geometry READ geometry NOTIFY geometryChanged)
     Q_PROPERTY(QList<QObject *> popups READ popups NOTIFY popupsChanged)
+    /// It draws the title bar itself, except for the buttons.
+    Q_PROPERTY(bool ownBar READ ownBar NOTIFY barChanged)
+    Q_PROPERTY(QPoint buttons READ buttons NOTIFY barChanged) ///< Less than 0: none.
+    Q_PROPERTY(QRect extent READ extent NOTIFY barChanged)    ///< Of the desktop: around the icons.
 
 public:
     Client(WaylandShell *shell, QWaylandXdgToplevel *toplevel, QWaylandXdgSurface *xdg);
@@ -50,6 +56,18 @@ public:
     /// Without the shadow some programs draw around themselves.
     [[nodiscard]] QRect geometry() const { return m_geometry; }
     [[nodiscard]] QList<QObject *> popups() const;
+
+    /// From now on it says more about this window.
+    void setLink(WindowLink *link);
+    [[nodiscard]] bool ownBar() const { return m_buttons.has_value(); }
+    [[nodiscard]] QPoint buttons() const { return m_buttons.value_or(QPoint()); }
+    /// A question or a panel: no buttons, one size.
+    [[nodiscard]] bool isPanel() const { return m_buttons && m_buttons->x() < 0; }
+    [[nodiscard]] QRect extent() const { return m_link ? m_link->extent : QRect(); }
+    /// Tells the desktop where there is room for icons.
+    void sendFreeArea(const QRect &area) { if (m_link) m_link->send_free_area(area.x(), area.y(), area.width(), area.height()); }
+    /// What was chosen in the menu it wanted; empty: nothing.
+    Q_INVOKABLE void menuDone(const QString &id);
 
     /// Keeps what is in the window for its last animation.
     void leave();
@@ -60,6 +78,7 @@ public:
     QPointer<QWaylandXdgToplevel> toplevel;
     QPointer<QWaylandXdgSurface> xdg;
     qint64 pid = 0;
+    bool fromDesktop = false; ///< The icons had the keyboard when it came.
     int windowId = -1; ///< -1 until it shows something.
     /// Edge or corner (0, 0: the whole window) the program asked to drag.
     std::optional<std::pair<int, int>> drag;
@@ -72,12 +91,16 @@ signals:
     void gone();
     void geometryChanged();
     void popupsChanged();
+    void barChanged();
+    void menuWanted(const QVariantList &items, QPoint at); ///< At a point of the contents.
 
 private:
     void place(ClientPopup &popup) const;
 
     QPointer<QWaylandSurface> m_surface;
     QRect m_geometry;
+    QPointer<WindowLink> m_link;
+    std::optional<QPoint> m_buttons; ///< Also after the program is gone.
     std::vector<std::unique_ptr<ClientPopup>> m_popups;
 };
 

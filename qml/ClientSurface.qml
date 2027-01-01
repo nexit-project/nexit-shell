@@ -9,22 +9,35 @@ Item {
     property real radius: 0
     property Client client: Sora.surfaceOf(win?.windowId ?? -1)
     property bool settled: true
+    readonly property bool ownBar: client?.ownBar ?? false
+
+    Connections {
+        target: root.client
+        function onMenuWanted(items, at) {
+            const client = root.client;
+            Stage.menus.open({items, anchor: root.mapToItem(null, at.x, at.y), done: id => client.menuDone(id)});
+        }
+    }
 
     // The shell says who has the keyboard.
-    readonly property bool wantsKeys: win !== null && Sora.shell.focusedWindowId === win.windowId && !Sora.shell.takesKeyboard && !Stage.menus?.active
+    readonly property bool wantsKeys: win !== null && Sora.shell.focusedWindowId === win.windowId && !Sora.shell.desktopActive && !Sora.shell.takesKeyboard && !Stage.menus?.active
     onWantsKeysChanged: wantsKeys ? surface.forceActiveFocus() : surface.focus = false
 
     // Until the program has drawn all of a new size.
     Rectangle {
         anchors.fill: parent
         color: Theme.paper
+        visible: !root.ownBar // it may be one that is not square
         bottomLeftRadius: root.radius
         bottomRightRadius: root.radius
     }
     Item {
-        // Goes beyond the top, where no corners are to be cut.
+        // Goes beyond the top, where no corners are to be cut, unless the
+        // contents reach up to there.
+        id: clipped
+        readonly property real above: root.ownBar ? 0 : root.radius
         anchors.fill: parent
-        anchors.topMargin: -root.radius
+        anchors.topMargin: -above
         layer.enabled: root.radius > 0
         layer.effect: ShaderEffect {
             property real radius: root.radius
@@ -33,7 +46,7 @@ Item {
         }
         Item {
             anchors.fill: parent
-            anchors.topMargin: root.radius
+            anchors.topMargin: clipped.above
             clip: true
             ClientItem {
                 id: surface

@@ -29,7 +29,6 @@ Item {
         Stage.clearWallpaper = sharp;
         Stage.dock = dock;
         Stage.menus = menus;
-        Stage.carrier = carrier;
         report();
     }
 
@@ -47,6 +46,9 @@ Item {
     Item {
         id: desktop
         anchors.fill: parent
+        // Nothing of it may be seen or reached behind the lock screen.
+        visible: !Session.locked
+        enabled: visible
 
         Item {
             id: scene
@@ -56,9 +58,15 @@ Item {
                 anchors.fill: parent
                 source: Sora.wallpaper(Sora.picture, "main", root.width, root.height, Screen.devicePixelRatio)
             }
-            DesktopIcons {
+            MouseArea {
                 anchors.fill: parent
-                free: Qt.rect(8, Theme.paneHeight + 14, width - 16, height - Theme.paneHeight - 6 - root.dockReserve - 4 - 16)
+                acceptedButtons: Qt.AllButtons
+                onPressed: root.shell.focusDesktop()
+            }
+            Loader {
+                // The icons, which Klara Files draws.
+                anchors.fill: parent
+                source: root.shell.desktopClient ? "DesktopSurface.qml" : ""
             }
             WindowLayer {
                 id: windowLayer
@@ -73,16 +81,6 @@ Item {
                 anchors.fill: parent
                 bottomInset: root.dockReserve
             }
-        }
-        FilesPreview {
-            anchors.fill: parent
-            visible: !root.shell.appGridOpen
-        }
-        FileChooserLayer {
-            anchors.fill: parent
-        }
-        FilesPanels {
-            anchors.fill: parent
         }
         SpreadTiles {
             anchors.fill: parent
@@ -123,7 +121,7 @@ Item {
             anchors.fill: parent
             PointHandler {
                 acceptedButtons: Qt.AllButtons
-                onActiveChanged: if (active && !Files.dialog.number) Stage.leaveField(point.scenePosition)
+                onActiveChanged: if (active) Stage.leaveField(point.scenePosition)
             }
             HoverHandler {
                 // Both bars stay while the pointer is on either.
@@ -137,14 +135,20 @@ Item {
             }
         }
     }
-    FilesCarrier {
-        id: carrier
+    Loader {
         anchors.fill: parent
+        source: root.shell.dragging ? "DragIcon.qml" : ""
     }
     WindowSwitcherLayer {
         anchors.fill: parent
     }
     ShellPanels {
+        anchors.fill: parent
+    }
+    SearchLayer {
+        anchors.fill: parent
+    }
+    ClipboardLayer {
         anchors.fill: parent
     }
     GlassMenus {
@@ -153,5 +157,20 @@ Item {
     }
     SessionLayer {
         anchors.fill: parent
+    }
+    Loader {
+        anchors.fill: parent
+        active: Session.locked
+        onActiveChanged: if (!active) desktop.forceActiveFocus()
+        sourceComponent: LoginView {
+            id: lock
+            accounts: [Session.account]
+            busy: Session.unlocking
+            onSubmitted: (account, password) => Session.unlock(password)
+            Connections {
+                target: Session
+                function onRefused(why) { lock.refuse(why); }
+            }
+        }
     }
 }

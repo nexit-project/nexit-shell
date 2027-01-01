@@ -32,6 +32,7 @@ class ShellController : public QObject {
     Q_PROPERTY(bool appGridOpen READ appGridOpen WRITE setAppGrid NOTIFY changed)
     Q_PROPERTY(bool menuOpen READ menuOpen WRITE setMenuOpen NOTIFY changed)
     Q_PROPERTY(bool takesKeyboard READ shellTakesKeyboard NOTIFY changed)
+    Q_PROPERTY(bool trashFull READ trashFull NOTIFY changed)
     Q_PROPERTY(QRectF primaryScreen READ primaryScreen NOTIFY changed)
     Q_PROPERTY(QVariant snapPreview READ snapPreviewVariant NOTIFY changed)
     Q_PROPERTY(QVariantList menus READ menus NOTIFY changed)
@@ -105,8 +106,6 @@ public:
     virtual bool run(const QStringList &argv, const QString &dir);
     /// What programs that are started here get.
     [[nodiscard]] virtual QProcessEnvironment environment() const { return QProcessEnvironment::systemEnvironment(); }
-    /// Opens a terminal in a folder; empty if there is none of our own.
-    std::function<void(const QString &dir)> openTerminal;
     virtual int openWindow(const QString &appId, const QString &title = {}, std::optional<QRectF> rect = std::nullopt) = 0;
     virtual void setWindowTitle(int windowId, const QString &title) = 0;
     /// Clicking the empty desktop: the file manager gets the focus without
@@ -142,6 +141,16 @@ public:
     /// Super and an arrow: to the side, into a corner, all of the screen, and
     /// back. The same side twice brings back the previous rect.
     void snapTowards(int windowId, Direction to);
+
+    // Klara Files, which is a program of its own
+    [[nodiscard]] virtual bool trashFull() const { return false; }
+    /// Opens a file or folder, or only shows it where it is.
+    virtual void openFile(const QString &, bool /*reveal*/) {}
+    /// Asks the person for one; `done` gets its path, or an empty one.
+    virtual void chooseFile(const QString & /*title*/, const QString & /*accept*/, const QStringList & /*types*/, std::function<void(const QString &path)>) {}
+    /// What programs need to have their windows back, by app.
+    [[nodiscard]] virtual QHash<QString, QString> remembered() const { return {}; }
+    virtual void setRemembered(const QHash<QString, QString> &) {}
 
     // Screens
     Q_INVOKABLE virtual void setScreen(QSizeF screen, QRectF workArea) = 0;
@@ -189,6 +198,8 @@ public:
 
 signals:
     void changed();
+    /// A program wants the person to see these, like "wallpaper".
+    void settingsWanted(const QString &part);
 
 protected:
     bool closeHeldBack(const QString &appId, const QList<int> &windowIds) const;

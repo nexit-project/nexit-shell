@@ -73,11 +73,20 @@ Item {
         onCanceled: root.dock.dragEnd()
     }
 
-    FilesDrop {
+    Item {
+        // Files that a program drags can be let go here.
         id: drop
+        readonly property bool takes: root.entry.kind === "trash" || root.entry.kind === "folder"
+        readonly property bool over: takes && !!Sora.shell.dragging && contains(mapFromItem(null, Sora.shell.dragPoint))
         anchors.fill: parent
-        enabled: root.entry.kind === "trash" || root.entry.kind === "folder"
-        dir: root.entry.kind === "trash" ? Files.trash : Files.downloads
+        Connections {
+            target: drop.takes ? Sora.shell : null
+            ignoreUnknownSignals: true
+            function onDropped() {
+                if (drop.over)
+                    Sora.shell.performMenuAction("files", root.entry.kind === "trash" ? "drop_on_trash" : "drop_on_downloads");
+            }
+        }
     }
     Item {
         id: hop

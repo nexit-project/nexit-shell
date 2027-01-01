@@ -2,8 +2,9 @@
 
 The Klara desktop from `klara/` (Dart/Flutter), rewritten in C++23, Qt 6 and
 QML. So far: the windows, their style, everything around them (Dock, Pane,
-menus, Overview, Workspaces, Alt+Tab, app grid), Klara Files with the icons on
-the desktop, and the terminal Skal. `klara/` stays as the reference.
+menus, Overview, Workspaces, Alt+Tab, app grid), search, and the login window.
+Klara Files and the terminal Skal are programs in `nexit-apps`. `klara/` stays as
+the reference.
 
 ## Build
 
@@ -31,7 +32,8 @@ Dock and the app grid connect by themselves, others with
 `WAYLAND_DISPLAY=klara-0 program`. They get Klara's GTK theme and Qt style.
 
 `--fullscreen` takes the whole screen. That is how it runs on nexit, where
-`launchd` starts it (`session/`) on the compositor of `nexit-wayland`.
+`loginwindow` of `nexit-core` starts it on the compositor of `nexit-wayland`
+(`session/` has the service). `--login` is the login window instead of the desktop.
 
 The wallpapers are the photos in `assets/wallpapers` (from Unsplash, named after
 the photographer); right click on the desktop → Change Wallpaper….
@@ -43,6 +45,9 @@ the photographer); right click on the desktop → Change Wallpaper….
 |---|---|
 | F4 | Apps |
 | F3 | Overview |
+| Super+S | Search apps, settings and files; Ctrl+Return shows a file in its folder |
+| Shift+Super+V | Clipboard history |
+| Ctrl+Super+Q | Lock the screen |
 | Super+F3 | Show the desktop |
 | Ctrl+Down | Windows of this app |
 | Alt+Tab | Switch windows |
@@ -52,62 +57,33 @@ the photographer); right click on the desktop → Change Wallpaper….
 | Ctrl+Super+D | Dark mode |
 | Shift while minimizing | Slow motion |
 
-In Klara Files and on the desktop:
+The programs are in `nexit-apps`. Klara Files is started with the desktop, for
+it draws the icons on the wallpaper; if it ends it is started again.
 
-| | |
-|---|---|
-| Ctrl+1, 2, 3, 4 | Icons, List, Columns, Gallery |
-| Space | Preview |
-| F2, Enter | Rename |
-| Ctrl+O, Alt+Down | Open |
-| Alt+Up, Ctrl+[, Ctrl+] | Parent folder, back, forward |
-| Ctrl+Shift+N | New folder |
-| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; Ctrl+Alt+V moves |
-| Ctrl+D | Duplicate |
-| Delete, Shift+Delete | To the Trash, delete for good |
-| Ctrl+Shift+Backspace | Empty the Trash |
-| Ctrl+Z | Undo |
-| Ctrl+I | Properties |
-| Ctrl+F | Search |
-| Ctrl+Shift+. | Hidden files |
-| Alt while dropping | Copy instead of move |
+## Login, lock and sleep
 
-`~/.config/klara/files.json` says how new windows look. Not there yet: pods and
-AppImages, and the file chooser for other programs.
+`klara` cannot check a password. Who starts it gives it a socket in
+`NEXIT_LOGIN_FD` and answers there; `src/session/login_link.h` describes how.
+Without one there is no Lock Screen and no Sleep. The screen locks by itself
+after 10 minutes without mouse and keyboard, and before the computer sleeps;
+`lock_after` in `~/.local/state/klara/session.json` has the minutes, 0 is never.
 
-In Skal:
-
-| | |
-|---|---|
-| Ctrl+Shift+N, T | New window, new tab |
-| Ctrl+Shift+E, O | Split right, split down |
-| Ctrl+Shift+W, Q | Close the pane, the window |
-| Ctrl+Tab, Ctrl+Shift+], [ | Next tab, next and previous pane |
-| Ctrl+Shift+C, V, A | Copy, paste, select all |
-| Ctrl+Shift+F, G, H | Find, next, previous |
-| Ctrl+Shift+K | Clear to start |
-| Ctrl++, Ctrl+-, Ctrl+0 | Font size |
-| Ctrl+, | Settings |
-
-`skal [<program> [<argument>...]]` opens a window of it from a shell, and waits
-for the program. `~/.config/klara/skal.json` has the settings.
+The clipboard history is only in memory. What a password manager marks as secret
+is not in it, and a switch turns it off.
 
 ## Leaving
 
 Log Out, Restart and Shut Down ask first, then close the apps and remember what
 was open. The desktop only ends; its exit status tells who started it what to do
-next: 90 restart, 91 shut down. They can be chosen when `NEXIT_SESSION_LEAVES=1`,
-as `nexit-session shell` of `nexit-wayland` sets it. Not there yet, and grey in
-the menu: Sleep, Lock Screen, Search and Clipboard History.
+next: 90 restart, 91 shut down. They can be chosen when `NEXIT_SESSION_LEAVES=1`.
 
 ## Where things are
 
 | | |
 |---|---|
 | `src/core` | The state of the desktop; no interface |
-| `src/files` | Klara Files: what it does with files, and its models |
-| `src/skal` | The terminal: its engine, windows and the command `skal` |
-| `src/session` | Log out, restart, shut down, opening again |
+| `src/search` | Search and the clipboard history |
+| `src/session` | The login window, lock screen, log out, restart, shut down, opening again |
 | `src/ui` | Models and items for QML: windows, Dock, glass, genie |
 | `src/wayland` | The compositor, and the style given to programs |
 | `src/style`, `style/` | The Qt style and the GTK theme |

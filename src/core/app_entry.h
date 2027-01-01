@@ -16,7 +16,6 @@ inline const QString kFilesAppId = QStringLiteral("files");
 /// The Dock icon that opens the grid of all apps; not a real app.
 inline const QString kLauncherAppId = QStringLiteral("launcher");
 inline const QString kSettingsAppId = QStringLiteral("settings");
-inline const QString kSkalAppId = QStringLiteral("skal");
 
 /// An installed application, as the Dock and Pane see it.
 struct AppEntry {
@@ -38,6 +37,8 @@ struct AppEntry {
     QString windowClass; ///< The app id of its windows, if not `id`.
     QString workingDir;
     bool terminal = false; ///< Copy and Paste have other keys there.
+    /// What the program itself gave us between its own menu and `Window`.
+    std::optional<std::vector<MenuBarMenu>> programMenus;
 
     /// `AppName File Edit View [extra…] Window Help`
     [[nodiscard]] std::vector<MenuBarMenu> menus() const;

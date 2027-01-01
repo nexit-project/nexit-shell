@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- How programs made for nexit are part of the desktop: their menus are in the
+     Pane, and they draw the title bar of their windows themselves.
+
+     nexit-shell has the other side; nexit-apps/kit has a copy of this file. -->
+<protocol name="nexit_desktop_v1">
+  <interface name="nexit_desktop_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="get_program">
+      <description summary="what belongs to the whole program">
+        The name is that of its .desktop file, without the ending.
+      </description>
+      <arg name="id" type="new_id" interface="nexit_program_v1"/>
+      <arg name="name" type="string"/>
+    </request>
+    <request name="get_window">
+      <description summary="what belongs to one window">
+        Before the first picture is in the surface, so that the window appears
+        as it will be.
+      </description>
+      <arg name="id" type="new_id" interface="nexit_window_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="create_menu">
+      <arg name="id" type="new_id" interface="nexit_menu_v1"/>
+    </request>
+    <event name="look">
+      <description summary="how the desktop looks; sent at once and whenever it changes"/>
+      <arg name="dark" type="uint"/>
+      <arg name="reduce_transparency" type="uint"/>
+    </event>
+  </interface>
+
+  <interface name="nexit_menu_v1" version="1">
+    <description summary="a list of entries, made one after the other">
+      It does not change once it has been used.
+    </description>
+    <enum name="state" bitfield="true">
+      <entry name="enabled" value="1"/>
+      <entry name="checked" value="2"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="item">
+      <arg name="id" type="string"/>
+      <arg name="label" type="string"/>
+      <arg name="keys" type="string" summary="as they are shown"/>
+      <arg name="state" type="uint" enum="state"/>
+    </request>
+    <request name="divider"/>
+    <request name="begin">
+      <description summary="what follows is in a menu of its own, until end"/>
+      <arg name="id" type="string"/>
+      <arg name="label" type="string"/>
+      <arg name="state" type="uint" enum="state"/>
+    </request>
+    <request name="end"/>
+  </interface>
+
+  <interface name="nexit_program_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="set_menus">
+      <description summary="the menus between that of the program and Window">
+        Each begins with "begin". The menu with the name of the program, Window
+        and Help come from the desktop.
+      </description>
+      <arg name="menus" type="object" interface="nexit_menu_v1"/>
+      <arg name="settings" type="uint" summary="1: it has settings"/>
+    </request>
+    <request name="remember">
+      <description summary="what it needs to have its windows back">
+        The desktop keeps it and returns it after the next login, with
+        "restore". At most 3000 bytes.
+      </description>
+      <arg name="state" type="string"/>
+    </request>
+    <request name="show_settings">
+      <description summary="opens a part of the settings of the desktop, like wallpaper"/>
+      <arg name="part" type="string"/>
+    </request>
+    <request name="set_trash">
+      <description summary="from the file manager: whether there is something in the Trash"/>
+      <arg name="full" type="uint"/>
+    </request>
+    <request name="chosen">
+      <description summary="the answer to choose; an empty path: nothing"/>
+      <arg name="number" type="uint"/>
+      <arg name="path" type="string"/>
+    </request>
+    <event name="action">
+      <description summary="an entry was chosen, or its keys were pressed"/>
+      <arg name="id" type="string"/>
+    </event>
+    <event name="reopen">
+      <description summary="the person turns to the program, which has no window"/>
+    </event>
+    <event name="quit">
+      <description summary="it is to end; it may ask first"/>
+    </event>
+    <event name="restore">
+      <description summary="what it asked to remember; empty: this is a new start"/>
+      <arg name="state" type="string"/>
+    </event>
+    <event name="open">
+      <description summary="to open a file or folder, or only to show it where it is"/>
+      <arg name="path" type="string"/>
+      <arg name="reveal" type="uint"/>
+    </event>
+    <event name="choose">
+      <description summary="to the file manager: ask the person for a file"/>
+      <arg name="number" type="uint"/>
+      <arg name="title" type="string"/>
+      <arg name="accept" type="string" summary="on the button"/>
+      <arg name="types" type="string" summary="MIME types between commas; the part after the slash may be a star"/>
+    </event>
+  </interface>
+
+  <interface name="nexit_window_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="set_buttons">
+      <description summary="no title bar: the contents fill the window">
+        The desktop puts the three buttons at this place, above the contents.
+        Less than 0: no buttons, it is a question or a panel.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+    <request name="set_desktop">
+      <description summary="from the file manager: the icons on the wallpaper">
+        It is as large as the screen and below all windows. Before the first
+        picture.
+      </description>
+    </request>
+    <request name="set_extent">
+      <description summary="there is nothing to see outside of this part of it"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="raise">
+      <description summary="to the top, out of the Dock if it is there"/>
+    </request>
+    <request name="open_menu">
+      <description summary="shows a menu at a point of the window"/>
+      <arg name="menu" type="object" interface="nexit_menu_v1"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+    <event name="free_area">
+      <description summary="the part of the desktop that no bar covers"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="menu_done">
+      <description summary="what was chosen in it; empty: nothing"/>
+      <arg name="id" type="string"/>
+    </event>
+  </interface>
+</protocol>

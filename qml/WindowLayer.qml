@@ -119,7 +119,7 @@ Item {
             // Windows of other Workspaces exist only while they slide past.
             slide: (win.workspace - workspaceSpring.value) * root.width
             visible: Math.abs(slide) < root.width
-            focused: root.shell.focusedWindowId === win.windowId
+            focused: root.shell.focusedWindowId === win.windowId && !root.shell.desktopActive
             revealTitle: root.revealTitle
             spreading: root.spreading
             spread: root.spread

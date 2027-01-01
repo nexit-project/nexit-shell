@@ -5,8 +5,10 @@
 #include <QCursor>
 #include <QPixmap>
 #include <QQmlEngine>
+#include <QQuickWindow>
 #include <QWaylandBufferRef>
 #include <QWaylandClient>
+#include <QWaylandDrag>
 #include <QWaylandSeat>
 #include <QWaylandView>
 
@@ -32,6 +34,24 @@ QList<QObject *> Client::popups() const
     QList<QObject *> out;
     for (const auto &p : m_popups) out << p.get();
     return out;
+}
+
+void Client::setLink(WindowLink *link)
+{
+    if (m_link || !link) return;
+    m_link = link;
+    const auto take = [this] {
+        m_buttons = m_link->buttons;
+        emit barChanged();
+    };
+    connect(link, &WindowLink::changed, this, take);
+    connect(link, &WindowLink::menuWanted, this, &Client::menuWanted);
+    take();
+}
+
+void Client::menuDone(const QString &id)
+{
+    if (m_link) m_link->send_menu_done(id);
 }
 
 void Client::leave()
@@ -67,7 +87,7 @@ void Client::place(ClientPopup &p) const
 {
     const auto *w = shell->windowById(windowId);
     if (!w) return;
-    QPointF origin = w->rect.topLeft() + QPointF(0, w->fullscreen ? 0 : kTitleBar);
+    QPointF origin = w->rect.topLeft() + QPointF(0, shell->barOf(*w));
     QPointF parent;
     for (const auto &other : m_popups)
         if (other->xdg == p.parentXdg) parent = other->position;
@@ -99,6 +119,21 @@ void Client::dismissPopups()
 }
 
 // MARK: ClientItem
+
+namespace {
+/// What is on top at this point of the scene and takes the mouse: a surface or
+/// something of the desktop. Items that only watch the pointer do not count.
+QQuickItem *topAt(QQuickItem *in, QPointF p)
+{
+    if (!in->isVisible() || !in->isEnabled() || (in->clip() && !in->contains(in->mapFromScene(p)))) return nullptr;
+    auto items = in->childItems();
+    std::ranges::stable_sort(items, {}, &QQuickItem::z);
+    for (auto it = items.rbegin(); it != items.rend(); ++it)
+        if (auto *found = topAt(*it, p)) return found;
+    const bool takes = qobject_cast<ClientItem *>(in) || (in->inherits("QQuickMouseArea") && in->property("enabled").toBool());
+    return takes && in->contains(in->mapFromScene(p)) ? in : nullptr;
+}
+} // namespace
 
 ClientItem::ClientItem(QQuickItem *parent) : QWaylandQuickItem(parent)
 {
@@ -151,6 +186,13 @@ void ClientItem::mousePressEvent(QMouseEvent *event)
 
 void ClientItem::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_client && m_client->shell->dragging()) {
+        // Files over whatever is there. Qt would stop at the first item that
+        // has a handler, or at a MouseArea that is turned off.
+        auto *to = qobject_cast<ClientItem *>(topAt(window()->contentItem(), event->scenePosition()));
+        m_client->shell->compositor()->defaultSeat()->drag()->dragMove(to ? to->surface() : nullptr, to ? to->mapToSurface(to->mapFromScene(event->scenePosition())) : QPointF());
+        return;
+    }
     const auto *w = m_client && m_client->drag ? m_client->shell->windowById(m_client->windowId) : nullptr;
     if (!w) return QWaylandQuickItem::mouseMoveEvent(event);
     const QPointF at = event->scenePosition();

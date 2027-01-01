@@ -41,6 +41,8 @@ std::vector<AppEntry> installedApps()
             a.windowClass = entry.value(u"StartupWMClass"_s);
             a.workingDir = entry.value(u"Path"_s);
             a.terminal = entry.list(u"Categories"_s).contains(u"TerminalEmulator"_s);
+            if (entry.yes(u"X-Klara-Menus"_s)) a.about = entry.text(u"Comment"_s);
+            a.persistent = id == kFilesAppId; // the desktop is part of it
             a.keywords = QStringList{entry.text(u"GenericName"_s), entry.text(u"Keywords"_s), entry.value(u"Categories"_s)}.join(u' ').replace(u';', u' ').simplified();
             out.push_back(std::move(a));
         }
@@ -52,17 +54,22 @@ std::vector<AppEntry> installedApps()
 std::vector<AppEntry> klaraCatalog()
 {
     std::vector<AppEntry> out;
+    auto installed = installedApps();
     for (auto &a : demoCatalog())
-        if (!a.about.isEmpty() || a.id == kLauncherAppId) out.push_back(std::move(a));
-    std::ranges::move(installedApps(), std::back_inserter(out));
+        if (!std::ranges::contains(installed, a.id, &AppEntry::id) && (a.id == kFilesAppId || !a.about.isEmpty() || a.id == kLauncherAppId)) out.push_back(std::move(a));
+    std::ranges::move(installed, std::back_inserter(out));
     return out;
 }
 
 QStringList klaraPinned(const std::vector<AppEntry> &catalog)
 {
     QStringList out{kFilesAppId, kLauncherAppId};
-    for (const auto &a : catalog | std::views::filter([](const AppEntry &a) { return !a.exec.isEmpty(); }) | std::views::take(10)) out << a.id;
-    return out << kSkalAppId << kSettingsAppId;
+    // First those made for this desktop.
+    const auto ours = [](const AppEntry &a) { return !a.exec.isEmpty() && !a.about.isEmpty(); };
+    for (const auto &a : catalog | std::views::filter(ours))
+        if (a.id != kFilesAppId) out << a.id;
+    for (const auto &a : catalog | std::views::filter([&](const AppEntry &a) { return !a.exec.isEmpty() && !ours(a); }) | std::views::take(10)) out << a.id;
+    return out << kSettingsAppId;
 }
 
 } // namespace nexit

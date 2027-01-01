@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QQuickWindow>
 #include <QWaylandClient>
+#include <QWaylandDrag>
 #include <QWaylandQuickOutput>
 #include <QWaylandSeat>
 
@@ -46,12 +47,46 @@ WaylandShell::WaylandShell(std::vector<AppEntry> catalog, QStringList pinned, co
     // Apps the shell draws itself are there at once.
     : SimulatedShell(std::move(catalog), std::move(pinned), 200ms), m_style(styleDir, plugins)
 {
+    // Klara Files opens its windows itself.
+    while (!windows().empty()) SimulatedShell::closeWindow(windows().front().id);
     for (const auto &a : this->catalog())
         if (a.exec.isEmpty()) m_own.insert(a.id);
     m_compositor.setSocketName(freeSocketName());
     m_compositor.create();
     m_xdgDecorations = std::make_unique<XdgDecorations>(m_compositor.display());
     m_kdeDecorations = std::make_unique<KdeDecorations>(m_compositor.display());
+    m_programs = std::make_unique<Programs>(&m_compositor);
+    connect(m_programs.get(), &Programs::changed, this, &WaylandShell::readMenus);
+    connect(m_programs.get(), &Programs::came, this, [this](ProgramLink *p) { p->send_restore(m_remembered.value(p->name)); });
+    connect(m_programs.get(), &Programs::remembered, this, [this](const QString &app, const QString &state) { m_remembered[app] = state; });
+    connect(m_programs.get(), &Programs::settingsWanted, this, &ShellController::settingsWanted);
+    connect(m_programs.get(), &Programs::trashChanged, this, [this](const ProgramLink *p, bool full) {
+        if (p->name != kFilesAppId || std::exchange(m_trashFull, full) == full) return;
+        emit changed();
+    });
+    connect(m_programs.get(), &Programs::chosen, this, [this](const ProgramLink *p, uint number, const QString &path) {
+        if (p->name != kFilesAppId) return;
+        if (const auto it = m_choosing.find(number); it != m_choosing.end()) {
+            const auto done = std::move(it->second);
+            m_choosing.erase(it);
+            done(path);
+        }
+    });
+    auto *drag = m_compositor.defaultSeat()->drag();
+    connect(drag, &QWaylandDrag::dragStarted, this, [this] {
+        m_dragging = true;
+        emit dragChanged();
+    });
+    connect(drag, &QWaylandDrag::iconChanged, this, &WaylandShell::dragChanged);
+    connect(m_programs.get(), &Programs::gone, this, [this](const QString &app) {
+        if (app == kFilesAppId) filesEnded();
+        if (const auto *a = appById(app); a && !hasWindow(app) && !tracked(app) && !a->persistent) setRunState(app, std::nullopt);
+        readMenus();
+    });
+    connect(m_programs.get(), &Programs::raiseWanted, this, [this](const QWaylandSurface *surface) {
+        for (const auto &c : m_clients)
+            if (const auto *w = c->surface() == surface ? windowById(c->windowId) : nullptr) return w->minimized ? restoreWindow(w->id) : focusWindow(w->id);
+    });
     connect(&m_xdg, &QWaylandXdgShell::toplevelCreated, this, &WaylandShell::addToplevel);
     connect(&m_xdg, &QWaylandXdgShell::popupCreated, this, &WaylandShell::addPopup);
     connect(this, &ShellController::changed, this, &WaylandShell::sync);
@@ -85,6 +120,26 @@ Client *WaylandShell::clientOf(int windowId) const
     return windowId < 0 || it == m_clients.end() ? nullptr : it->get();
 }
 
+double WaylandShell::barOf(const ShellWindow &w) const
+{
+    const auto *c = clientOf(w.id);
+    return w.fullscreen || (c && c->ownBar()) ? 0 : kTitleBar;
+}
+
+/// Puts the menus of the programs where those of the other apps are.
+void WaylandShell::readMenus()
+{
+    for (const auto &a : catalog()) {
+        const auto *p = m_programs->program(a.id);
+        if (!p && !a.programMenus) continue;
+        AppEntry now = a;
+        now.programMenus = p ? p->menus : std::nullopt;
+        now.hasSettings = p && p->settings;
+        putApp(now);
+    }
+    emit changed();
+}
+
 void WaylandShell::addToplevel(QWaylandXdgToplevel *toplevel, QWaylandXdgSurface *xdg)
 {
     auto *c = m_clients.emplace_back(std::make_unique<Client>(this, toplevel, xdg)).get();
@@ -93,12 +148,14 @@ void WaylandShell::addToplevel(QWaylandXdgToplevel *toplevel, QWaylandXdgSurface
 
     const auto show = [this, c] {
         if (!c->surface()) return;
+        if (isDesktop(*c)) return setDesktop(c->surface()->hasContent() ? c : nullptr);
         if (c->surface()->hasContent() && c->windowId < 0) map(c);
         else if (!c->surface()->hasContent() && c->windowId >= 0) unmap(c);
     };
     const auto end = [this, c] {
         const auto it = std::ranges::find(m_clients, c, [](const auto &x) { return x.get(); });
         if (it == m_clients.end()) return;
+        if (m_desktop == c) setDesktop(nullptr);
         unmap(c);
         // The items of its window still show its last picture.
         it->release()->deleteLater();
@@ -166,7 +223,9 @@ QString WaylandShell::appFor(const Client &c)
 
 void WaylandShell::map(Client *c)
 {
+    c->setLink(m_programs->window(c->surface()));
     const QString app = appFor(*c);
+    const double bar = c->ownBar() ? 0 : kTitleBar;
     QSizeF size = c->geometry().size();
     c->size = size.toSize(); // another one gets a configure
     if (size.isEmpty()) size = {760, 470};
@@ -178,9 +237,9 @@ void WaylandShell::map(Client *c)
     const QRectF area = over ? workAreaOf(over->rect) : workArea();
     // No larger than the free part of the screen, if the program can shrink.
     const QSizeF min = c->toplevel->minSize();
-    size = {std::max(std::min(size.width(), area.width()), min.width()), std::max(std::min(size.height() + kTitleBar, area.height()), min.height() + kTitleBar)};
+    size = {std::max(std::min(size.width(), area.width()), min.width()), std::max(std::min(size.height() + bar, area.height()), min.height() + bar)};
     const auto open = std::ranges::count_if(m_clients, [](const auto &x) { return x->windowId >= 0; });
-    const double cascade = over ? 0 : open % 8 * 30.0;
+    const double cascade = over || c->isPanel() ? 0 : open % 8 * 30.0;
     const double x = over ? over->rect.center().x() - size.width() / 2 : area.center().x() - size.width() / 2 + cascade;
     const double y = over ? over->rect.top() + std::max(0.0, (over->rect.height() - size.height()) / 3) : area.top() + (area.height() - size.height()) / 3 + cascade;
     const auto fit = [](double v, double lo, double hi) { return std::max(lo, std::min(v, hi)); };
@@ -190,7 +249,11 @@ void WaylandShell::map(Client *c)
     c->windowId = nextWindowId();
     // Its first window ends the bounce.
     setRunState(app, AppRunState::Running);
+    c->fromDesktop = m_desktopActive;
+    const int before = app == focusedAppId() ? -1 : focusedWindowId();
     openWindow(app, c->toplevel->title(), rect);
+    // A panel of a program in the background does not take the keyboard.
+    if (c->isPanel() && before >= 0) focusWindow(before);
 }
 
 void WaylandShell::unmap(Client *c)
@@ -200,7 +263,9 @@ void WaylandShell::unmap(Client *c)
     const auto *w = windowById(id);
     if (!w) return;
     const QString app = w->appId;
+    const bool back = c->isPanel() && c->fromDesktop && focusedWindowId() == id;
     SimulatedShell::closeWindow(id);
+    if (back) focusDesktop();
     // Without windows and without a process we know it is gone.
     if (const auto *a = appById(app); !hasWindow(app) && !tracked(app) && !(a && a->persistent)) setRunState(app, std::nullopt);
 }
@@ -223,8 +288,13 @@ void WaylandShell::sync()
 {
     if (m_syncing) return;
     m_syncing = true;
+    const bool desktopBefore = m_desktopActive;
     delete m_attention.take(focusedAppId());
-    const auto *focused = shellTakesKeyboard() ? nullptr : focusedWindow();
+    const auto *top = focusedWindow();
+    if (const int now = top ? top->id : -1; std::exchange(m_lastFocused, now) != now && now >= 0 && !m_turningToDesktop) m_desktopActive = false;
+    if (focusedAppId() != kFilesAppId) m_desktopActive = false;
+    else if (!top) m_desktopActive = true; // nobody else wants the keys
+    const auto *focused = shellTakesKeyboard() || m_desktopActive ? nullptr : top;
     for (const auto &c : m_clients) {
         const auto *w = windowById(c->windowId);
         if (!w || !c->toplevel) continue;
@@ -239,10 +309,13 @@ void WaylandShell::sync()
         c->states = states;
         c->toplevel->sendConfigure(size, states);
     }
-    const auto *client = focused ? clientOf(focused->id) : nullptr;
+    const auto *client = focused ? clientOf(focused->id) : m_desktopActive && !shellTakesKeyboard() ? m_desktop.get() : nullptr;
+    sizeDesktop();
     auto *surface = client ? client->surface() : nullptr;
     if (auto *seat = m_compositor.defaultSeat(); seat->keyboardFocus() != surface) seat->setKeyboardFocus(surface);
     m_syncing = false;
+    // Whoever listens may have read the old value already.
+    if (m_desktopActive != desktopBefore) emit changed();
 }
 
 bool WaylandShell::eventFilter(QObject *watched, QEvent *event)
@@ -256,7 +329,126 @@ bool WaylandShell::eventFilter(QObject *watched, QEvent *event)
                 if (c.get() != m_pressed) c->dismissPopups();
         }, Qt::QueuedConnection);
     }
+    if (m_dragging && (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease)) {
+        m_dragPoint = static_cast<QMouseEvent *>(event)->scenePosition();
+        emit dragMoved();
+        if (event->type() == QEvent::MouseButtonRelease) {
+            emit dropped();
+            // Whoever has the pointer hears of it next.
+            QMetaObject::invokeMethod(this, [this] {
+                m_dragging = false;
+                emit dragChanged();
+            }, Qt::QueuedConnection);
+        }
+    }
     return SimulatedShell::eventFilter(watched, event);
+}
+
+// ── Klara Files and the desktop ─────────────────────────────────────────────
+
+/// Only the file manager has a place below the windows.
+bool WaylandShell::isDesktop(const Client &c) const
+{
+    const auto *link = m_programs->window(c.surface());
+    const auto *files = m_programs->program(kFilesAppId);
+    return link && link->desktop && files && files->resource()->client() == c.surface()->client()->client();
+}
+
+void WaylandShell::setDesktop(Client *c)
+{
+    if (m_desktop == c) return;
+    if (c) c->setLink(m_programs->window(c->surface()));
+    m_desktop = c;
+    emit desktopChanged();
+    sync();
+}
+
+/// As large as the screen; the icons keep clear of Pane and Dock.
+void WaylandShell::sizeDesktop()
+{
+    if (!m_desktop || !m_desktop->toplevel) return;
+    const QSize size = screenSize().toSize();
+    QList<QWaylandXdgToplevel::State> states;
+    if (m_desktopActive && !shellTakesKeyboard()) states << QWaylandXdgToplevel::ActivatedState;
+    if (size == m_desktop->size && states == m_desktop->states) return;
+    if (size != m_desktop->size) m_desktop->sendFreeArea(workArea().adjusted(8, 14, -8, -12).toRect());
+    m_desktop->size = size;
+    m_desktop->states = states;
+    m_desktop->toplevel->sendConfigure(size, states);
+}
+
+void WaylandShell::setScreen(QSizeF screen, QRectF workArea)
+{
+    if (m_desktop) m_desktop->size = {}; // the free part may be all that changes
+    SimulatedShell::setScreen(screen, workArea);
+    sync();
+}
+
+void WaylandShell::focusDesktop()
+{
+    const bool was = std::exchange(m_desktopActive, true);
+    m_turningToDesktop = true;
+    SimulatedShell::focusDesktop();
+    if (!was) emit changed();
+    m_turningToDesktop = false;
+}
+
+void WaylandShell::focusWindow(int windowId)
+{
+    const bool was = std::exchange(m_desktopActive, false);
+    SimulatedShell::focusWindow(windowId);
+    if (was) emit changed();
+}
+
+void WaylandShell::pressed(Client *client)
+{
+    m_pressed = client;
+    if (client == m_desktop) focusDesktop();
+    else if (client->windowId >= 0 && (m_desktopActive || focusedWindowId() != client->windowId)) focusWindow(client->windowId);
+}
+
+QWaylandSurface *WaylandShell::dragIcon() const { return m_dragging ? m_compositor.defaultSeat()->drag()->icon() : nullptr; }
+
+void WaylandShell::startFiles()
+{
+    const auto *app = appById(kFilesAppId);
+    if (!app || app->exec.isEmpty()) {
+        qWarning() << "klara: Klara Files is not installed; there are no icons on the desktop";
+        return;
+    }
+    if (tracked(kFilesAppId)) return;
+    m_filesStarted.start();
+    spawn(AppEntry(*app));
+}
+
+/// The desktop is not left without icons; but what cannot run is not tried
+/// for ever.
+void WaylandShell::filesEnded()
+{
+    if (tracked(kFilesAppId)) return; // the other sign of it is still to come
+    for (auto &[number, done] : std::exchange(m_choosing, {})) done({});
+    m_filesFailed = m_filesStarted.isValid() && m_filesStarted.elapsed() < 20'000 ? m_filesFailed + 1 : 0;
+    if (m_filesFailed > 3) {
+        qWarning() << "klara: Klara Files keeps ending; it is not started again";
+        return;
+    }
+    QTimer::singleShot(1s, this, &WaylandShell::startFiles);
+}
+
+void WaylandShell::openFile(const QString &path, bool reveal)
+{
+    if (auto *p = m_programs->program(kFilesAppId)) return p->send_open(path, reveal);
+    const auto *app = appById(kFilesAppId);
+    if (!app || app->exec.isEmpty()) return;
+    run(app->exec + (reveal ? QStringList{u"--reveal"_s, path} : QStringList{path}), QDir::homePath());
+}
+
+void WaylandShell::chooseFile(const QString &title, const QString &accept, const QStringList &types, std::function<void(const QString &)> done)
+{
+    auto *p = m_programs->program(kFilesAppId);
+    if (!p) return done({});
+    m_choosing[++m_choices] = std::move(done);
+    p->send_choose(m_choices, title, accept, types.join(u','));
 }
 
 // ── rules for windows ───────────────────────────────────────────────────────
@@ -266,9 +458,11 @@ SizeLimits WaylandShell::sizeLimits(int windowId) const
     const auto *c = clientOf(windowId);
     if (!c || !c->toplevel) return SimulatedShell::sizeLimits(windowId);
     const QSizeF min = c->toplevel->minSize(), max = c->toplevel->maxSize();
+    if (const auto *own = windowById(windowId); own && c->isPanel()) return {own->rect.size(), own->rect.size()};
     const double w = std::max(min.width(), 160.0), h = std::max(min.height(), 60.0);
     const auto limit = [](double v, double least) { return v <= 0 || v >= 1e6 ? kInfinity : std::max(least, v); };
-    return {{w, h + kTitleBar}, {limit(max.width(), w), limit(max.height(), h) + kTitleBar}};
+    const double bar = c->ownBar() ? 0 : kTitleBar;
+    return {{w, h + bar}, {limit(max.width(), w), limit(max.height(), h) + bar}};
 }
 
 std::optional<int> WaylandShell::parentOf(int windowId) const
@@ -304,7 +498,7 @@ bool WaylandShell::hasWindow(const QString &appId) const
 
 bool WaylandShell::tracked(const QString &appId) const
 {
-    return std::ranges::contains(m_processes, appId);
+    return m_programs->program(appId) || std::ranges::contains(m_processes, appId);
 }
 
 QProcessEnvironment WaylandShell::environment() const
@@ -338,6 +532,7 @@ void WaylandShell::spawn(const AppEntry &app)
     const auto ended = [this, p, id] {
         if (m_processes.remove(p) == 0) return;
         p->deleteLater();
+        if (id == kFilesAppId) return filesEnded();
         if (!tracked(id) && !hasWindow(id)) setRunState(id, std::nullopt);
     };
     connect(p, &QProcess::finished, this, ended);
@@ -365,7 +560,11 @@ void WaylandShell::activate(const QString &appId)
 {
     // All its windows are closed: a new instance.
     const auto *app = appById(appId);
-    if (app && !app->exec.isEmpty() && runStateOf(appId) == AppRunState::Running && !hasWindow(appId)) return spawn(AppEntry(*app));
+    if (app && !app->exec.isEmpty() && runStateOf(appId) == AppRunState::Running && !hasWindow(appId)) {
+        if (auto *p = m_programs->program(appId)) return p->send_reopen();
+        if (app->persistent && tracked(appId)) return; // it is starting
+        return spawn(AppEntry(*app));
+    }
     SimulatedShell::activate(appId);
 }
 
@@ -378,6 +577,7 @@ void WaylandShell::closeWindow(int windowId)
 
 void WaylandShell::quit(const QString &appId)
 {
+    if (auto *p = m_programs->program(appId)) return p->send_quit();
     bool any = false;
     for (const auto &c : m_clients) {
         const auto *w = windowById(c->windowId);
@@ -405,6 +605,11 @@ void WaylandShell::performMenuAction(const QString &appId, const QString &action
 {
     const auto *app = appById(appId);
     const auto *w = topWindowOf(appId);
+    if (auto *p = m_programs->program(appId)) {
+        static const QSet<QString> ours{u"about"_s, u"help"_s, u"quit"_s, u"minimize"_s, u"zoom"_s, u"snap_left"_s, u"snap_right"_s,
+                                        u"enter_fullscreen"_s, u"hide"_s, u"hide_others"_s, u"show_all"_s, u"bring_all_to_front"_s};
+        if (!ours.contains(actionId) && !actionId.startsWith("window:"_L1)) return p->send_action(actionId);
+    }
     if (app && actionId == "new_window"_L1) {
         if (!app->exec.isEmpty()) return spawn(AppEntry(*app));
         if (w && clientOf(w->id)) return; // we cannot open one for it

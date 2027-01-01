@@ -57,11 +57,11 @@ private slots:
     {
         Bar b;
         QStringList wanted;
-        connect(&b.dock, &DockModel::placeWanted, this, [&](const QString &name) { wanted << name; });
+        connect(&b.dock, &DockModel::filesWanted, this, [&](const QString &name) { wanted << name; });
         b.dock.tap(u"folder:downloads"_s);
         b.dock.tap(u"trash"_s);
         b.dock.menuAction(u"app:a"_s, u"show_in_files"_s);
-        QCOMPARE(wanted, (QStringList{u"Downloads"_s, u"Trash"_s, u"Applications"_s}));
+        QCOMPARE(wanted, (QStringList{u"open_downloads"_s, u"open_trash"_s, u"open_applications"_s}));
         const auto empty = [&] { return b.dock.menuFor(u"trash"_s).last().toMap()[u"enabled"_s].toBool(); };
         QVERIFY(!empty());
         b.dock.setTrashFull(true);

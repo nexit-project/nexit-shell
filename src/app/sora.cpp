@@ -1,5 +1,6 @@
 #include "sora.h"
 
+#include "core/json_file.h"
 #include "core/layout.h"
 
 #include <QDateTime>
@@ -16,10 +17,17 @@ using namespace Qt::StringLiterals;
 
 namespace {
 Sora *s_instance = nullptr;
+
+/// A text field of ours has the keyboard.
+bool typing()
+{
+    const auto *focus = QGuiApplication::focusObject();
+    return focus && (focus->inherits("QQuickTextInput") || focus->inherits("QQuickTextEdit"));
+}
 }
 
 Sora::Sora(ShellController *shell, const QStringList &wallpapers, QObject *parent)
-    : QObject(parent), m_shell(shell), m_switcher(shell), m_wallpapers(wallpapers, Places::defaultConfig() + u"/klara/appearance.json"_s)
+    : QObject(parent), m_shell(shell), m_switcher(shell), m_wallpapers(wallpapers, configDir() + u"/klara/appearance.json"_s)
 {
     connect(&m_wallpapers, &Wallpapers::changed, this, &Sora::wallpaperChanged);
     s_instance = this;
@@ -28,6 +36,10 @@ Sora::Sora(ShellController *shell, const QStringList &wallpapers, QObject *paren
         emit revisionChanged();
         // Whoever turns to a window wants to see it.
         if (m_desktopShown && (m_shell->spreadActive() || m_before != std::pair(m_shell->focusedWindowId(), m_shell->windows().size()))) showDesktop(false);
+    });
+    connect(shell, &ShellController::settingsWanted, this, [this](const QString &part) {
+        if (part == "wallpaper"_L1) openPanel(part);
+        else m_shell->activate(kSettingsAppId);
     });
     shell->onAppAction = [this](const QString &app, const QString &action) { return onAppAction(app, action); };
     m_minute.setSingleShot(true);
@@ -115,6 +127,8 @@ void Sora::onSystemAction(const QString &id)
     if (id == "about_klara"_L1) openPanel(u"about"_s);
     else if (id == "force_quit"_L1) openPanel(u"force_quit"_s);
     else if (id == "klara_settings"_L1) m_shell->activate(kSettingsAppId);
+    else if (id == "search"_L1 && m_search) m_search->show();
+    else if (id == "clipboard"_L1 && m_history) m_history->show();
     else if (m_session) m_session->act(id);
 }
 
@@ -122,7 +136,6 @@ bool Sora::onAppAction(const QString &appId, const QString &action)
 {
     if (!m_shell->appById(appId)) return false;
     if (action == "about"_L1 || action == "help"_L1) openPanel(action, appId);
-    else if (action == "settings"_L1 && appId == kFilesAppId) m_shell->activate(kSettingsAppId);
     else return false;
     return true;
 }
@@ -167,22 +180,36 @@ QObject *Sora::surfaceOf(int windowId) const
     return surfaces ? surfaces(windowId) : nullptr;
 }
 
-void Sora::setFiles(FilesService *files)
-{
-    m_files = files;
-    connect(files, &FilesService::wallpaperWanted, this, [this] { openPanel(u"wallpaper"_s); });
-}
-
 void Sora::setSession(Session *session)
 {
     m_session = session;
+    connect(session, &Session::lockedChanged, this, [this] {
+        if (!m_session->locked()) return;
+        closePanel();
+        if (m_search) m_search->close();
+        if (m_history) m_history->close();
+    });
     m_shell->registerMenuState({}, [session](const QString &id) -> std::optional<MenuItemState> {
-        static const QSet<QString> missing{u"search"_s, u"clipboard"_s, u"lock"_s}; // not made yet
-        static const QSet<QString> leaving{u"sleep"_s, u"restart"_s, u"shutdown"_s, u"logout"_s};
-        if (missing.contains(id)) return MenuItemState{.enabled = false};
+        static const QSet<QString> leaving{u"sleep"_s, u"restart"_s, u"shutdown"_s, u"lock"_s, u"logout"_s};
         if (leaving.contains(id)) return MenuItemState{.enabled = session->can(id)};
         return std::nullopt;
     });
+}
+
+void Sora::setSearch(Search *search)
+{
+    m_search = search;
+    search->settings = {
+        {u"wallpaper"_s, u"Wallpaper"_s, u"user-desktop"_s, u"desktop background picture image"_s},
+        {u"dark"_s, u"Dark Mode"_s, u"org.gnome.Settings"_s, u"appearance theme light"_s},
+        {u"transparency"_s, u"Reduce Transparency"_s, u"org.gnome.Settings"_s, u"appearance glass"_s},
+    };
+    search->onSetting = [this](const QString &id) {
+        if (id == "wallpaper"_L1) openPanel(id);
+        else if (id == "dark"_L1) setDark(!m_dark);
+        else if (id == "transparency"_L1) setReduceTransparency(!m_reduceTransparency);
+    };
+    search->onFile = [this](const QString &path, bool reveal) { m_shell->openFile(path, reveal); };
 }
 
 QString Sora::picture() const
@@ -202,15 +229,10 @@ QVariantList Sora::wallpapers() const
 
 void Sora::browseWallpaper()
 {
-    if (!m_files) return;
     closePanel();
-    auto *session = m_files->choose({.appId = u"klara.wallpaper"_s, .title = u"Choose a Wallpaper"_s, .accept = u"Choose"_s,
-                                     .filters = {{u"Pictures"_s, {}, {u"image/*"_s}}}, .folder = m_files->places().pathOf(Place::Pictures)});
-    [](Sora *self, Answer<std::optional<ChooserResult>> answer) -> Task<> {
-        const QPointer<Sora> there(self);
-        const auto result = co_await answer;
-        if (there && result) self->chooseWallpaper(result->paths.first());
-    }(this, session->answer()).detach();
+    m_shell->chooseFile(u"Choose a Wallpaper"_s, u"Choose"_s, {u"image/*"_s}, [there = QPointer(this)](const QString &path) {
+        if (there && !path.isEmpty()) there->chooseWallpaper(path);
+    });
 }
 
 QUrl Sora::wallpaper(const QString &picture, const QString &kind, double width, double height, double ratio) const
@@ -266,12 +288,14 @@ bool Sora::handleKey(const QKeyEvent &event)
     const bool shift = mods & Qt::ShiftModifier, super = mods & Qt::MetaModifier, alt = mods & Qt::AltModifier;
     const bool anyCtrl = mods & Qt::ControlModifier, ctrl = anyCtrl && !alt;
 
+    if (m_loginWindow) return false;
     if (m_switcher.isOpen()) {
         if (!press && event.isAutoRepeat()) return true;
         // Platforms differ in whether the key let go still counts as held.
         const bool altUp = !press && key == Qt::Key_Alt, superUp = !press && (key == Qt::Key_Meta || key == Qt::Key_Super_L || key == Qt::Key_Super_R);
         return m_switcher.handleKey(key, press, alt && !altUp, super && !superUp, shift);
     }
+    if (m_session && m_session->locked()) return false; // all for the password
     if (m_session && m_session->asking()) return m_session->handleKey(event);
     if (!press) return false;
     if (super && key == Qt::Key_Q && (ctrl || shift)) {
@@ -283,7 +307,25 @@ bool Sora::handleKey(const QKeyEvent &event)
         return true;
     }
     if (!m_panel.isEmpty()) return false;
-    if (m_files && (m_files->asking() || (m_files->chooser() && !m_menuOpen))) return m_files->handleKey(event);
+    // The same keys close them.
+    const bool finds = super && !anyCtrl && !alt && !shift && key == Qt::Key_S, recalls = super && shift && !anyCtrl && !alt && key == Qt::Key_V;
+    if (finds && m_search) {
+        if (down && m_search->isOpen()) m_search->close();
+        else if (down && !m_menuOpen) {
+            if (m_history) m_history->close();
+            m_search->show();
+        }
+        return true;
+    }
+    if (recalls && m_history) {
+        if (down && m_history->isOpen()) m_history->close();
+        else if (down && !m_menuOpen) {
+            if (m_search) m_search->close();
+            m_history->show();
+        }
+        return true;
+    }
+    if ((m_search && m_search->isOpen()) || (m_history && m_history->isOpen())) return false;
     if (key == Qt::Key_F4 && !alt) {
         if (down) m_shell->setAppGrid(!m_shell->appGridOpen());
         return true;
@@ -303,7 +345,7 @@ bool Sora::handleKey(const QKeyEvent &event)
             return true;
         }
     }
-    if ((m_menuOpen || FilesService::typing()) && key != Qt::Key_F3) return false;
+    if ((m_menuOpen || typing()) && key != Qt::Key_F3) return false;
     if (ctrl && super && !shift) {
         if (key == Qt::Key_T) {
             if (down) setReduceTransparency(!m_reduceTransparency);
@@ -342,7 +384,6 @@ bool Sora::handleKey(const QKeyEvent &event)
         if (down) m_shell->performMenuAction(m_shell->focusedAppId(), action);
         return true;
     }
-    if (m_files && m_files->handleKey(event)) return true;
     if (key == Qt::Key_Escape && m_shell->spreadActive()) {
         m_shell->dismissSpread();
         return true;

@@ -200,10 +200,9 @@ Item {
                 id: frame
                 anchors.fill: parent
                 readonly property real radius: root.win.fullscreen ? 0 : Theme.windowRadius
-                // Klara Files has buttons and title in its sidebar and toolbar.
-                readonly property bool files: root.win.appId === "files"
-                readonly property bool skal: root.win.appId === "skal" // has a title of its own colour
                 readonly property bool client: content.status === Loader.Ready && content.isClient
+                // Programs made for this desktop draw the title bar themselves.
+                readonly property bool ownBar: content.surface?.ownBar ?? false
 
                 Rectangle {
                     anchors.fill: parent
@@ -216,11 +215,10 @@ Item {
                     acceptedButtons: Qt.AllButtons
                     onPressed: Sora.shell.focusWindow(root.win.windowId)
                 }
-                DropStop {}
                 TitleBar {
                     id: bar
                     z: 1
-                    visible: !frame.files && !frame.skal
+                    visible: !frame.ownBar
                     width: parent.width
                     height: Theme.titleBarHeight
                     topRadius: frame.radius
@@ -246,11 +244,12 @@ Item {
                 }
                 Loader {
                     id: content
-                    readonly property bool isClient: Sora.surfaceOf(root.win.windowId) !== null
+                    readonly property Client surface: Sora.surfaceOf(root.win.windowId)
+                    readonly property bool isClient: surface !== null
                     anchors.fill: parent
-                    anchors.topMargin: frame.files || frame.skal || isClient && root.win.fullscreen ? 0 : Theme.titleBarHeight + 1
+                    anchors.topMargin: frame.ownBar || isClient && root.win.fullscreen ? 0 : Theme.titleBarHeight + 1
                     source: isClient ? "ClientSurface.qml" : ""
-                    sourceComponent: isClient ? null : frame.files ? filesView : frame.skal ? skalView : placeholder
+                    sourceComponent: isClient ? null : placeholder
                     onLoaded: {
                         if (isClient) {
                             item.win = Qt.binding(() => root.win);
@@ -258,13 +257,12 @@ Item {
                         }
                     }
                 }
-                Component {
-                    id: filesView
-                    FilesView { win: root.win; focused: root.focused }
-                }
-                Component {
-                    id: skalView
-                    SkalView { win: root.win; focused: root.focused; radius: frame.radius }
+                WindowButtons {
+                    visible: frame.client && frame.ownBar && content.surface.buttons.x >= 0
+                    x: content.surface?.buttons.x ?? 0
+                    y: content.surface?.buttons.y ?? 0
+                    win: root.win
+                    focused: root.focused
                 }
                 Component {
                     id: placeholder

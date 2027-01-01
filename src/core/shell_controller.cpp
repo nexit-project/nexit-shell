@@ -1,5 +1,7 @@
 #include "shell_controller.h"
 
+#include "match.h"
+
 #include <QLineF>
 #include <QProcess>
 
@@ -251,6 +253,10 @@ MenuItemState ShellController::stateOf(const AppEntry &app, const MenuAction &it
 {
     MenuItemState s{item.enabled, item.checked, {}};
     const QString &id = item.id;
+    // The program knows better about its own; about windows, we do.
+    static const QSet<QString> ofTheDesktop{u"minimize"_s, u"zoom"_s, u"snap_left"_s, u"snap_right"_s, u"enter_fullscreen"_s, u"hide"_s,
+                                            u"hide_others"_s, u"show_all"_s, u"bring_all_to_front"_s, u"close_window"_s};
+    if (app.programMenus && !ofTheDesktop.contains(id)) return s;
     const auto *w = app.id == focusedAppId() ? focusedWindow() : topWindowOf(app.id);
     const auto visible = [&](bool own) {
         return std::ranges::any_of(windows(), [&](const ShellWindow &x) { return !x.minimized && (x.appId == app.id) == own; });
@@ -271,7 +277,7 @@ MenuItemState ShellController::stateOf(const AppEntry &app, const MenuAction &it
         s.enabled = anyHidden();
     } else if (id == "bring_all_to_front"_L1) {
         s.enabled = visible(true);
-    } else if (needWindow.contains(id) && app.id != kFilesAppId) {
+    } else if (needWindow.contains(id)) {
         s.enabled = w != nullptr;
     } else if (id == "close_window"_L1) {
         s.enabled = w != nullptr;
@@ -356,24 +362,6 @@ QVariantList ShellController::windowsOf(int workspace) const
         if (w.workspace == workspace && !w.minimized) out << QVariantMap{{u"id"_s, w.id}, {u"rect"_s, w.rect}};
     return out;
 }
-
-namespace {
-constexpr int kNoMatch = 9;
-
-/// 0 it starts with the query, 1 one of its words does, 2 it is somewhere
-/// inside, or all its words are.
-int matchRank(const QString &name, const QString &query)
-{
-    static const QString separators = QStringLiteral(" \t-_.");
-    const auto first = name.indexOf(query);
-    if (first == 0) return 0;
-    for (auto i = first; i > 0; i = name.indexOf(query, i + 1))
-        if (separators.contains(name[i - 1])) return 1;
-    if (first > 0) return 2;
-    if (!query.contains(u' ')) return kNoMatch;
-    return std::ranges::all_of(query.split(u' '), [&](const QString &w) { return name.contains(w); }) ? 2 : kNoMatch;
-}
-} // namespace
 
 QVariantList ShellController::searchApps(const QString &query) const
 {

@@ -1,12 +1,9 @@
 #include "session.h"
 
+#include "core/json_file.h"
+
 #include <QDeadlineTimer>
-#include <QDir>
-#include <QFile>
 #include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QSaveFile>
 
 #include <algorithm>
 #include <utility>
@@ -25,20 +22,6 @@ QString buttonOf(Session::Leave how)
 }
 QString verbOf(Session::Leave how) { return buttonOf(how).toLower(); }
 
-QJsonObject readJson(const QString &path)
-{
-    QFile f(path);
-    return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
-}
-
-void writeJson(const QString &path, const QJsonObject &o)
-{
-    QDir().mkpath(QFileInfo(path).path());
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
-        qWarning("Session: %s: %s", qPrintable(path), qPrintable(f.errorString()));
-}
-
 Answer<bool> pause(int ms)
 {
     Answer<bool> out;
@@ -47,11 +30,16 @@ Answer<bool> pause(int ms)
 }
 } // namespace
 
-Session::Session(ShellController *shell, FilesService *files, const QString &stateDir, QObject *parent)
-    : QObject(parent), m_shell(shell), m_files(files), m_dir(stateDir)
+Session::Session(ShellController *shell, const QString &stateDir, QObject *parent)
+    : QObject(parent), m_shell(shell), m_dir(stateDir)
 {
     s_instance = this;
-    m_reopen = readJson(file(u"session.json"_s)).value("reopen"_L1).toBool(true);
+    const auto settings = readJson(file(u"session.json"_s));
+    m_reopen = settings["reopen"_L1].toBool(true);
+    m_lockAfter = std::max(0, settings["lock_after"_L1].toInt(10));
+    m_idle.setSingleShot(true);
+    connect(&m_idle, &QTimer::timeout, this, &Session::lock);
+    qApp->installEventFilter(this);
     m_second.setInterval(1000);
     connect(&m_second, &QTimer::timeout, this, [this] {
         if (--m_left <= 0) answer(int(m_dialog->buttons.size()) - 1);
@@ -61,6 +49,7 @@ Session::Session(ShellController *shell, FilesService *files, const QString &sta
 
 Session::~Session()
 {
+    m_shell->setModal(this, false);
     if (s_instance == this) s_instance = nullptr;
 }
 
@@ -79,19 +68,123 @@ QString Session::defaultDir()
 void Session::setReopen(bool on)
 {
     if (std::exchange(m_reopen, on) == on) return;
-    writeJson(file(u"session.json"_s), {{u"reopen"_s, on}});
+    saveSettings();
     emit reopenChanged();
 }
+
+void Session::setLockAfter(int minutes)
+{
+    if (std::exchange(m_lockAfter, std::max(0, minutes)) == minutes) return;
+    saveSettings();
+    watchIdle();
+    emit lockAfterChanged();
+}
+
+void Session::saveSettings() const
+{
+    writeJson(file(u"session.json"_s), {{u"reopen"_s, m_reopen}, {u"lock_after"_s, m_lockAfter}});
+}
+
+// MARK: the lock screen
+
+void Session::setLink(LoginLink *link)
+{
+    m_link = link;
+    watchIdle();
+}
+
+void Session::watchIdle()
+{
+    if (m_link && canLock && m_lockAfter > 0 && !m_locked) m_idle.start(std::chrono::minutes(m_lockAfter));
+    else m_idle.stop();
+}
+
+bool Session::eventFilter(QObject *, QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::Wheel:
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+        // Not for each of the many that come in a second.
+        if (m_idle.isActive() && m_idle.intervalAsDuration() - m_idle.remainingTimeAsDuration() > std::chrono::seconds(1)) m_idle.start();
+        break;
+    default: break;
+    }
+    return false;
+}
+
+void Session::lock()
+{
+    if (m_locked) return;
+    if (!m_link || !canLock) {
+        // Nobody could check the password: nobody is locked out.
+        ask({.title = u"The screen can’t be locked."_s, .message = m_link ? u"Your account has no password."_s : u"The login service is not running."_s, .buttons = {u"OK"_s}});
+        return;
+    }
+    if (m_dialog) answer(0);
+    m_locked = true;
+    m_idle.stop();
+    syncModal();
+    emit lockedChanged();
+    // It stays locked if the desktop has to be started again.
+    m_link->ask({u"locked"_s});
+}
+
+void Session::unlock(const QString &password)
+{
+    if (m_locked && !m_unlocking) check(password).detach();
+}
+
+Task<> Session::check(QString password)
+{
+    const QPointer<Session> there(this);
+    m_unlocking = true;
+    emit unlockingChanged();
+    const auto reply = m_link ? co_await m_link->ask({u"unlock"_s, password}) : LoginLink::Reply{.words = {u"The login service does not answer."_s}};
+    if (!there) co_return;
+    m_unlocking = false;
+    emit unlockingChanged();
+    if (!reply.ok) {
+        emit refused(reply.error());
+        co_return;
+    }
+    m_locked = false;
+    watchIdle();
+    emit lockedChanged(); // the desktop is there again, then the keyboard is for it
+    syncModal();
+}
+
+Task<> Session::sleep()
+{
+    const QPointer<Session> there(this);
+    if (canLock) lock();
+    co_await pause(int(drawing.count()));
+    if (!there || !m_link) co_return;
+    const auto reply = co_await m_link->ask({u"sleep"_s});
+    if (!there || reply.ok) co_return;
+    if (m_locked) emit refused(reply.error());
+    else ask({.title = reply.error(), .buttons = {u"OK"_s}});
+}
+
+// MARK: what the menu asks for
 
 bool Session::can(const QString &action) const
 {
     if (action == "restart"_L1 || action == "shutdown"_L1) return controlsPower;
-    return action == "logout"_L1; // nothing here puts a computer to sleep yet
+    if (action == "sleep"_L1) return m_link && canSleep;
+    if (action == "lock"_L1) return m_link && canLock;
+    return action == "logout"_L1;
 }
 
 void Session::act(const QString &action)
 {
     if (!can(action)) return;
+    if (action == "lock"_L1) return lock();
+    if (action == "sleep"_L1) return sleep().detach();
     leave(action == "logout"_L1 ? Leave::Logout : action == "restart"_L1 ? Leave::Restart : Leave::Shutdown).detach();
 }
 
@@ -122,7 +215,7 @@ Answer<int> Session::ask(Dialog d)
         m_left = kSeconds;
         m_second.start();
     }
-    m_shell->setModal(this, true);
+    syncModal();
     emit dialogChanged();
     emit countdownChanged();
     return out;
@@ -133,7 +226,7 @@ void Session::answer(int button)
     if (!m_dialog) return;
     m_second.stop();
     const auto answer = std::exchange(m_dialog, std::nullopt)->answer;
-    m_shell->setModal(this, false);
+    syncModal();
     emit dialogChanged();
     answer.give(button);
 }
@@ -159,10 +252,9 @@ QStringList Session::openApps() const
 
 QJsonObject Session::snapshot() const
 {
-    QJsonArray folders;
-    for (const auto &w : m_shell->windows())
-        if (const auto *f = m_files && w.appId == kFilesAppId ? m_files->windowFor(w.id) : nullptr) folders << f->path();
-    return {{u"apps"_s, QJsonArray::fromStringList(openApps())}, {u"folders"_s, folders}};
+    QJsonObject states;
+    for (const auto &[app, state] : m_shell->remembered().asKeyValueRange()) states[app] = state;
+    return {{u"apps"_s, QJsonArray::fromStringList(openApps())}, {u"states"_s, states}};
 }
 
 Task<bool> Session::closeApps(Leave how)
@@ -195,7 +287,7 @@ Task<bool> Session::closeApps(Leave how)
 
 Task<> Session::leave(Leave how)
 {
-    if (std::exchange(m_leaving, true)) co_return;
+    if (m_locked || std::exchange(m_leaving, true)) co_return;
     const QPointer<Session> there(this);
     const QString what = how == Leave::Logout ? QString() : u" your computer"_s;
     const int button = co_await ask({.title = u"Are you sure you want to %1%2 now?"_s.arg(verbOf(how), what), .buttons = {u"Cancel"_s, buttonOf(how)}, .leave = how});
@@ -217,13 +309,11 @@ Task<> Session::restore()
     const auto open = readJson(list);
     // An app that brings the desktop down is not tried twice.
     if (open.isEmpty() || !QFile::remove(list)) co_return;
-    // The folders of then, not the one a new desktop shows.
-    QList<int> now;
-    for (const auto &w : m_shell->windows())
-        if (w.appId == kFilesAppId) now << w.id;
-    for (const int id : now) m_shell->closeWindow(id);
-    for (const auto &f : open["folders"_L1].toArray())
-        if (const QString path = f.toString(); m_files && QDir(path).exists()) m_files->openFolder(path);
+    // Programs get theirs when they come.
+    QHash<QString, QString> states;
+    const auto saved = open["states"_L1].toObject();
+    for (auto it = saved.begin(); it != saved.end(); ++it) states[it.key()] = it->toString();
+    m_shell->setRemembered(states);
     QStringList wanted;
     for (const auto &a : open["apps"_L1].toArray()) wanted << a.toString();
     const QPointer<Session> there(this);

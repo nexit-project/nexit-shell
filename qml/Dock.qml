@@ -44,9 +44,8 @@ Item {
         id: dockModel
         shell: Sora.shell
         availableWidth: root.width
-        trashFull: Files.trashFull
-        onPlaceWanted: name => Files.openPlace(name)
-        onEmptyTrashWanted: Files.emptyTrash()
+        trashFull: Sora.shell.trashFull
+        onFilesWanted: action => Sora.shell.performMenuAction("files", action)
         hover: hoverAmount.value
         removingAppId: root.removing ? root.dragging : ""
     }
@@ -83,7 +82,6 @@ Item {
         MouseArea {
             anchors.fill: parent // clicks beside an icon stay here
         }
-        DropStop {}
     }
     GlassSurface {
         x: dockModel.barLeft

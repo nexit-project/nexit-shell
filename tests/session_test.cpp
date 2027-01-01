@@ -1,4 +1,5 @@
 #include "core/simulated_shell.h"
+#include "service.h"
 #include "session/session.h"
 
 #include <QTemporaryDir>
@@ -15,7 +16,7 @@ std::vector<AppEntry> apps()
 }
 
 struct Bench {
-    explicit Bench(const QString &dir) : shell(apps(), {}, 1ms), session(&shell, nullptr, dir)
+    explicit Bench(const QString &dir) : shell(apps(), {}, 1ms), session(&shell, dir)
     {
         session.patience = 200ms;
         session.controlsPower = true;
@@ -38,6 +39,50 @@ class SessionTest : public QObject {
     QString dir(const char *name) const { return m_dir.filePath(QString::fromLatin1(name)); }
 
 private slots:
+    void locks()
+    {
+        Bench b(dir("lock"));
+        QVERIFY(!b.session.can(u"lock"_s) && !b.session.can(u"sleep"_s));
+        b.session.lock();
+        QVERIFY(!b.session.locked()); // nobody could check the password
+        QCOMPARE(b.title(), u"The screen can’t be locked."_s);
+        b.session.answer(0);
+
+        Service s;
+        s.reply = [](const QStringList &w) { return w.first() != "unlock"_L1 || w.value(1) == "a b%"_L1 ? u"ok"_s : u"error The%20password%20is%20wrong."_s; };
+        b.session.setLink(&s.link);
+        b.session.canSleep = true;
+        b.session.drawing = 1ms;
+        QVERIFY(b.session.can(u"lock"_s) && b.session.can(u"sleep"_s));
+        b.session.act(u"logout"_s);
+        b.session.act(u"sleep"_s);
+        QVERIFY(b.session.locked() && !b.session.asking() && b.shell.shellTakesKeyboard());
+        QTRY_COMPARE(s.asked, (QList<QStringList>{{u"locked"_s}, {u"sleep"_s}}));
+        b.session.act(u"logout"_s);
+        QVERIFY(!b.session.asking());
+
+        QString why;
+        connect(&b.session, &Session::refused, &s, [&](const QString &w) { why = w; });
+        b.session.unlock(u"x"_s);
+        QTRY_COMPARE(why, u"The password is wrong."_s);
+        QVERIFY(b.session.locked());
+        b.session.unlock(u"a b%"_s);
+        QTRY_VERIFY(!b.session.locked());
+        QVERIFY(!b.shell.shellTakesKeyboard() && !b.status);
+    }
+
+    void remembersHowItLocks()
+    {
+        {
+            Bench b(dir("after"));
+            QCOMPARE(b.session.lockAfter(), 10);
+            b.session.setLockAfter(3);
+            b.session.setReopen(false);
+        }
+        Bench b(dir("after"));
+        QVERIFY(b.session.lockAfter() == 3 && !b.session.reopen());
+    }
+
     void cancelStays()
     {
         Bench b(dir("cancel"));
@@ -59,7 +104,7 @@ private slots:
             b.shell.openWindow(u"a"_s);
             b.session.act(u"restart"_s);
             b.session.handleKey(QKeyEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier));
-            QTRY_COMPARE(b.status, std::optional(Session::kRestartStatus));
+            QTRY_COMPARE(b.status, std::optional(kRestartStatus));
             QVERIFY(!b.runs(u"a"_s));
         }
         Bench b(dir("again"));

@@ -56,10 +56,6 @@ MenuBarMenu file();
 MenuBarMenu edit();
 MenuBarMenu fileClose();
 MenuBarMenu view();
-MenuBarMenu filesFile();
-MenuBarMenu filesEdit();
-MenuBarMenu filesView();
-MenuBarMenu go();
 MenuBarMenu window();
 MenuBarMenu help();
 } // namespace menus

@@ -2,14 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The desktop, on the whole screen of nexit-compositor (nexit-wayland,
-	     which also has nexit-session). -->
+	<!-- The login window, then the desktop of who has logged in: both are
+	     klara, started by loginwindow (nexit-core) on the screen of
+	     nexit-compositor (nexit-wayland). -->
 	<key>Label</key>
 	<string>org.nexit.shell</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/local/libexec/nexit-session</string>
-		<string>shell</string>
+		<string>/usr/libexec/loginwindow</string>
 		<string>/usr/local/bin/klara</string>
 		<string>--wayland</string>
 		<string>--fullscreen</string>

@@ -227,7 +227,7 @@ void DockModel::tap(const QString &key)
     if (!e) return;
     if (e->kind == "app"_L1) m_shell->dockActivate(QString(e->appId));
     else if (e->kind == "minimized"_L1) m_shell->restoreWindow(e->windowId);
-    else if (!e->separator()) emit placeWanted(QString(e->label));
+    else if (!e->separator()) emit filesWanted(u"open_"_s + (e->kind == "trash"_L1 ? u"trash"_s : u"downloads"_s));
 }
 
 QVariantList DockModel::menuFor(const QString &key) const
@@ -274,8 +274,8 @@ void DockModel::menuAction(const QString &key, const QString &action)
     else if (action == "keep"_L1) m_shell->togglePinned(appId);
     else if (action == "quit"_L1) m_shell->quit(appId);
     else if (action == "open"_L1 && e->kind == "app"_L1) m_shell->launch(appId);
-    else if (action == "empty_trash"_L1) emit emptyTrashWanted();
-    else if (action == "open"_L1 || action == "show_in_files"_L1) emit placeWanted(e->kind == "app"_L1 ? u"Applications"_s : QString(e->label));
+    else if (action == "empty_trash"_L1) emit filesWanted(action);
+    else if (action == "open"_L1 || action == "show_in_files"_L1) emit filesWanted(u"open_"_s + (e->kind == "app"_L1 ? u"applications"_s : e->kind == "trash"_L1 ? u"trash"_s : u"downloads"_s));
 }
 
 } // namespace nexit

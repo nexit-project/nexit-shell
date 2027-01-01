@@ -14,7 +14,6 @@ Item {
         color: "#33000000"
         GlassCover { anchors.fill: parent }
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onWheel: wheel => wheel.accepted = true }
-        DropStop {}
     }
     Rectangle {
         anchors.centerIn: parent

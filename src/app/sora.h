@@ -1,7 +1,8 @@
 #pragma once
 
 #include "core/shell_controller.h"
-#include "files/files_service.h"
+#include "search/clipboard_history.h"
+#include "search/search.h"
 #include "session/session.h"
 #include "ui/wallpapers.h"
 #include "ui/window_switcher.h"
@@ -77,11 +78,14 @@ public:
     Q_INVOKABLE [[nodiscard]] QUrl wallpaper(const QString &picture, const QString &kind, double width, double height, double ratio) const;
     Q_INVOKABLE [[nodiscard]] double easeOutCubic(double t) const;
 
-    /// Klara Files gets keys between the global ones and those of programs.
-    void setFiles(FilesService *files);
-
     /// Leaving and sleeping are its business, and its questions come first.
     void setSession(Session *session);
+
+    void setSearch(Search *search);
+    void setClipboard(ClipboardHistory *history) { m_history = history; }
+
+    /// Before anybody has logged in no key does anything.
+    void setLoginWindow() { m_loginWindow = true; }
 
     /// Global keys, before any program gets them. True: not for programs.
     bool handleKey(const QKeyEvent &event);
@@ -105,14 +109,15 @@ private:
     [[nodiscard]] QString appShortcut(int key, Qt::KeyboardModifiers mods) const;
 
     ShellController *m_shell;
-    FilesService *m_files = nullptr;
     Session *m_session = nullptr;
+    Search *m_search = nullptr;
+    ClipboardHistory *m_history = nullptr;
     WindowSwitcher m_switcher;
     Wallpapers m_wallpapers;
     QTimer m_minute;
     QString m_panel, m_panelAppId;
     int m_revision = 0;
-    bool m_menuOpen = false;
+    bool m_menuOpen = false, m_loginWindow = false;
     bool m_desktopShown = false;
     std::pair<int, std::size_t> m_before; ///< Focus and windows when they went.
     bool m_dark = false, m_reduceTransparency = false;

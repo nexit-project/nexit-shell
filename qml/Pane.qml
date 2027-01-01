@@ -19,7 +19,6 @@ Item {
     property string _app: Sora.shell.focusedAppId
 
     height: Theme.paneHeight
-    DropStop {}
 
     // The focus changed while a menu was open.
     on_AppChanged: if (openIndex >= 0) Stage.menus.close()

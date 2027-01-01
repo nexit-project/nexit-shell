@@ -107,9 +107,8 @@ public:
 signals:
     void shellChanged();
     void layoutChanged_();
-    /// Klara Files has to show one: Downloads, Trash or Applications.
-    void placeWanted(const QString &name);
-    void emptyTrashWanted();
+    /// For Klara Files: open_trash, open_downloads, open_applications, empty_trash.
+    void filesWanted(const QString &action);
 
 private:
     template<class T> void set(T &field, const T &v)
