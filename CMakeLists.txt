@@ -95,7 +95,8 @@ if(KLARA_WAYLAND)
     target_link_libraries(klara PRIVATE Qt6::WaylandCompositor)
 endif()
 
-qt_add_shaders(klara "shaders" PREFIX "/" GLSL "300es,330" HLSL 50 MSL 12
+# 100es is what the vertex shaders of Qt Quick have on OpenGL ES, as on nexit.
+qt_add_shaders(klara "shaders" PREFIX "/" GLSL "100es,300es,330" HLSL 50 MSL 12
     FILES shaders/blur.frag shaders/glass.frag shaders/roundclip.frag shaders/shadow.frag)
 file(GLOB icons CONFIGURE_DEPENDS assets/icons/*.svg)
 qt_add_resources(klara "icons" PREFIX "/icons" BASE assets/icons FILES ${icons})
@@ -111,6 +112,10 @@ endif()
 include(GNUInstallDirs)
 install(TARGETS klara RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY style DESTINATION ${CMAKE_INSTALL_DATADIR}/klara)
+# The service with which launchd starts it on nexit.
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND CMAKE_CROSSCOMPILING)
+    install(FILES session/org.nexit.shell.plist DESTINATION /System/Library/LaunchDaemons)
+endif()
 if(TARGET klarastyle6)
     install(TARGETS klarastyle6 LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/klara/plugins/styles)
 endif()

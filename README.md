@@ -30,6 +30,9 @@ With `--wayland` it prints the name of its socket; programs started from the
 Dock and the app grid connect by themselves, others with
 `WAYLAND_DISPLAY=klara-0 program`. They get Klara's GTK theme and Qt style.
 
+`--fullscreen` takes the whole screen. That is how it runs on nexit, where
+`launchd` starts it (`session/`) on the compositor of `nexit-wayland`.
+
 `KLARA_WALLPAPER=picture.jpg` sets another wallpaper.
 
 ## Keys
