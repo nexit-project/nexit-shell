@@ -293,7 +293,8 @@ private slots:
         s.performMenuAction(kFilesAppId, u"settings"_s);
         QCOMPARE(asked, (QStringList{u"files about"_s, u"files settings"_s}));
         const auto settings = [&](const QString &id) {
-            for (const auto &e : s.appById(id)->menus().front().items)
+            const auto menus = s.appById(id)->menus(); // clang 18 would not keep it for the loop
+            for (const auto &e : menus.front().items)
                 if (const auto *a = std::get_if<MenuAction>(&e); a && a->id == "settings"_L1) return true;
             return false;
         };

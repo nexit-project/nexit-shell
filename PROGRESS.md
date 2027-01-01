@@ -74,9 +74,9 @@ Why they differ:
 | Messages from QML while running | None |
 | Mouse and keys: menu and Esc, rename, delete, undo of both, selecting with a rectangle on the desktop | Work |
 | Dragging a file from the desktop to Documents | 6 of 6 in a row. Two earlier tries failed, probably because the real mouse crossed the test window |
-| Memory errors (ASan) | Running |
+| Memory errors (ASan, UBSan; clang 18) | None in Klara: all tests, all views, and the actions above. One in a test, fixed |
 | With `--wayland`, next to real programs | Not yet |
-| Compiling with the Qt of nexit | Waiting for the checks above |
+| Compiling with the Qt of nexit | No errors; all libraries that it needs are there. Not started in nexit yet |
 
 ## Windows and shell
 

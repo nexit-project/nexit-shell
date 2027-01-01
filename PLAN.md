@@ -11,7 +11,7 @@ It runs there with the Wayland of `nexit-wayland` and the Qt of `nexit-qt`.
 | Windows and their style, Dock, Pane, menus, Overview, Workspaces, Alt+Tab, app grid, animations | Done |
 | Wayland compositor for programs, style of GTK and Qt programs | Done |
 | Klara Files and the icons on the desktop | Works; see [PROGRESS.md](PROGRESS.md) |
-| Build for nexit | Preset `nexit` is there; not tried yet |
+| Build for nexit | Compiles with its Qt 6.12.1; not started there yet |
 
 What nexit has already:
 
@@ -44,13 +44,13 @@ the animations of windows would have to be written again in wlroots, and
 - [x] Build and run all tests with the last fixes: keys while a menu is open,
       keys after a click in a window, the strip in Gallery
 - [x] Try with the mouse: menu, rename, select with a rectangle, delete, undo
-- [ ] Check for memory errors (ASan)
+- [x] Check for memory errors (ASan)
 - [ ] Try it with `--wayland`, next to real programs
 - [x] Final pictures next to the Flutter original
 
 ### 2. Klara in nexit
 
-- [ ] Compile with `cmake --preset nexit`
+- [x] Compile with `cmake --preset nexit`
 - [ ] Start in QEMU without a screen, as `nexit-compositor` is tested
 - [ ] Mouse and keyboard in `nexit-compositor`, and a program on the whole
       screen (changes `nexit-wayland`)

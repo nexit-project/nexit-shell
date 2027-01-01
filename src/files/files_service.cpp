@@ -507,7 +507,7 @@ Task<> FilesService::showInfo(QString path)
     if (!e) co_return;
     closeInfo();
     const QFileInfo file(path);
-    auto &info = m_info.emplace();
+    auto &info = m_info.emplace(Info{}); // not emplace(): clang 18 refuses that here
     info.entry = *e;
     info.permissions = permissionText(file.permissions());
     info.opened = file.lastRead();
