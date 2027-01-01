@@ -45,6 +45,8 @@ Item {
         font.pixelSize: 100
     }
 
+    /// Code and plain text: the first of these that is there.
+    readonly property string mono: ["Consolas", "Menlo", "DejaVu Sans Mono", "Noto Sans Mono"].find(f => Qt.fontFamilies().includes(f)) ?? "monospace"
     // Fonts may have sizes like 13.5; QML has whole pixels only.
     function pt(px: real): real {
         return px * Sora.pointsPerPixel;

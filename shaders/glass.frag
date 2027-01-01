@@ -15,9 +15,18 @@ layout(std140, binding = 0) uniform buf {
     vec4 tint;      // rgb, and how much of it at the top
     float shade;    // the shadow of the panel, seen through it
     float bare;     // 1: only the wallpaper is behind; 0: soft is all there is, blurred
+    float spread;   // the sigma of the blur
+    vec4 paper;     // a: 1 if the panel is in a window of this colour
+    vec4 paperRect; // left, top, right, bottom of that window, from the panel
 };
 layout(binding = 1) uniform sampler2D soft;
 layout(binding = 2) uniform sampler2D clear;
+
+// How much of a blurred edge is there, `d` inside of it.
+float inside(float d) {
+    float x = d / (spread * 1.41421);
+    return 0.5 + 0.5 * sign(x) * sqrt(1.0 - exp(-1.27324 * x * x));
+}
 
 void main() {
     vec2 p = qt_TexCoord0 * size;
@@ -47,7 +56,10 @@ void main() {
     vec2 at = (origin + (p - normal * bend * 26.0 * bare) * onScreen) / backdrop;
     vec3 back = texture(soft, at).rgb;
     vec3 sharp = texture(clear, at).rgb;
-    if (bare > 0.5) {
+    if (paper.a > 0.5) {
+        float on = (inside(p.x - paperRect.x) + inside(paperRect.z - p.x) - 1.0) * (inside(p.y - paperRect.y) + inside(paperRect.w - p.y) - 1.0);
+        back = mix(back, paper.rgb, clamp(on, 0.0, 1.0));
+    } else if (bare > 0.5) {
         back = mix(back, sharp, 0.75 * smoothstep(0.0, 0.6, edge));
         float grey = dot(back, vec3(0.299, 0.587, 0.114));
         back = clamp(mix(vec3(grey), back, 1.2), 0.0, 1.0);

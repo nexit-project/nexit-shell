@@ -27,7 +27,13 @@ Item {
         }
         Image {
             id: picture
-            anchors.fill: parent
+            // Never larger than it is.
+            readonly property size natural: root.entry.isImage ? Files.pictureSize(root._path) : Qt.size(0, 0)
+            readonly property bool known: natural.width > 0 && natural.height > 0
+            readonly property real shrink: known ? Math.min(1, root.width / natural.width, root.height / natural.height) : 1
+            anchors.centerIn: parent
+            width: known ? natural.width * shrink : root.width
+            height: known ? natural.height * shrink : root.height
             visible: source.toString() !== ""
             source: root.entry.isImage && root.entry.size <= 80e6 ? root.entry.picture : ""
             // In steps, not for every pixel of a resize.
@@ -61,7 +67,7 @@ Item {
                     text: head.text
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    font.families: ["Consolas", "Menlo", "DejaVu Sans Mono", "Noto Sans Mono", "monospace"]
+                    font.family: Theme.mono
                     font.pointSize: Theme.pt(root.compact ? 9.5 : 12.5)
                     font.hintingPreference: Font.PreferNoHinting
                     lineHeightMode: Text.FixedHeight

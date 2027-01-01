@@ -11,6 +11,7 @@ Item {
     property var _last: ({items: [], anchor: Qt.point(0, 0)}) // also while it fades out
 
     readonly property bool active: _request !== null
+    onActiveChanged: Sora.menuOpen = active
 
     function open(request: var) {
         close();

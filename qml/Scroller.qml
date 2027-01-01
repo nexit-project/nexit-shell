@@ -35,24 +35,28 @@ Item {
 
     component Wheel: WheelHandler {
         property bool sideways: false
+        signal turned(real px)
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         orientation: sideways ? Qt.Horizontal : Qt.Vertical
         onWheel: event => {
             const px = sideways ? event.pixelDelta.x : event.pixelDelta.y, turn = sideways ? event.angleDelta.x : event.angleDelta.y;
-            root.to(root._at - (px || turn / 120 * 53));
+            turned(px || turn / 120 * 53);
         }
     }
     Wheel {
         enabled: !root.across
+        onTurned: px => root.to(root._at - px)
     }
     Wheel {
         enabled: root.across
+        onTurned: px => root.to(root._at - px)
         sideways: true
     }
     Wheel {
         // A mouse has one wheel only: with Shift it turns to the sides.
         enabled: root.across
+        onTurned: px => root.to(root._at - px)
         acceptedModifiers: Qt.ShiftModifier
     }
 

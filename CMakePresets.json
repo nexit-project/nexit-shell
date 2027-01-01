@@ -10,11 +10,20 @@
             "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
         },
         { "name": "debug", "inherits": "base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-        { "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } }
+        { "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } },
+        {
+            "name": "nexit",
+            "displayName": "For nexit, on Linux, with the Qt of nexit-qt",
+            "generator": "Ninja",
+            "binaryDir": "$env{HOME}/nexit-shell-build",
+            "toolchainFile": "$env{HOME}/nexit-qt-build/nexit/usr/local/lib/cmake/Qt6/qt.toolchain.cmake",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_INSTALL_PREFIX": "/usr/local" }
+        }
     ],
     "buildPresets": [
         { "name": "debug", "configurePreset": "debug" },
-        { "name": "release", "configurePreset": "release" }
+        { "name": "release", "configurePreset": "release" },
+        { "name": "nexit", "configurePreset": "nexit" }
     ],
     "testPresets": [
         { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },

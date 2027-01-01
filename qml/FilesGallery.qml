@@ -54,8 +54,9 @@ Item {
     ListView {
         id: strip
         width: parent.width
-        height: 88
+        height: 68
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: 10
         orientation: ListView.Horizontal
         leftMargin: 16
         rightMargin: 16
@@ -64,7 +65,6 @@ Item {
         model: root.files.entries
         delegate: FileCell {
             id: cell
-            y: 10
             width: 68
             height: 68
             files: root.files

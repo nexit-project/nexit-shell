@@ -338,6 +338,7 @@ private slots:
         h.press(Qt::Key_C, Qt::ControlModifier);
         h.press(Qt::Key_V, Qt::ControlModifier);
         QTRY_VERIFY(FileOps::exists(h.at(u"a/1 copy.txt"_s)));
+        QTRY_COMPARE(names(w->selected()), QStringList{u"1 copy.txt"_s}); // the copy is selected once it is done
         w->click(a, -1);
         h.press(Qt::Key_X, Qt::ControlModifier);
         h.open(u"b"_s);
@@ -379,6 +380,10 @@ private slots:
         QCOMPARE(names(h.files.desktop()->selected()), QStringList{u"one.txt"_s});
         h.press(Qt::Key_Escape);
         QVERIFY(h.files.preview().isEmpty());
+        // A press in the window gives it the keys back.
+        h.files.activateWindow(h.shell.windows().front().id);
+        QVERIFY(h.files.activeWindow());
+        h.files.activateDesktop();
         // Turning to a window ends it.
         h.shell.launch(kSettingsAppId);
         QTRY_VERIFY(!h.files.property("desktopActive").toBool());

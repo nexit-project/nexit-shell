@@ -27,6 +27,7 @@ class Sora : public QObject {
     Q_PROPERTY(QString clockText READ clockText NOTIFY clockChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     /// The windows have gone to the edges of the screen.
+    Q_PROPERTY(bool menuOpen MEMBER m_menuOpen NOTIFY menuOpenChanged) ///< Keys are for a glass menu.
     Q_PROPERTY(bool desktopShown MEMBER m_desktopShown WRITE showDesktop NOTIFY desktopShownChanged)
     Q_PROPERTY(QString panel READ panel NOTIFY panelChanged) ///< about, help, force_quit or empty.
     Q_PROPERTY(QVariantMap panelApp READ panelApp NOTIFY panelChanged)
@@ -80,6 +81,7 @@ signals:
     void clockChanged();
     void panelChanged();
     void desktopShownChanged();
+    void menuOpenChanged();
     /// The session has to act: lock, logout, restart, shutdown, sleep.
     void systemAction(const QString &id);
 
@@ -97,6 +99,7 @@ private:
     QTimer m_minute;
     QString m_panel, m_panelAppId;
     int m_revision = 0;
+    bool m_menuOpen = false;
     bool m_desktopShown = false;
     std::pair<int, std::size_t> m_before; ///< Focus and windows when they went.
     bool m_dark = false, m_reduceTransparency = false;

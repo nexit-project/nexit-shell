@@ -253,7 +253,7 @@ bool Sora::handleKey(const QKeyEvent &event)
             return true;
         }
     }
-    if (FilesService::typing() && key != Qt::Key_F3) return false;
+    if ((m_menuOpen || FilesService::typing()) && key != Qt::Key_F3) return false;
     if (ctrl && super && !shift) {
         if (key == Qt::Key_T) {
             if (down) setReduceTransparency(!m_reduceTransparency);

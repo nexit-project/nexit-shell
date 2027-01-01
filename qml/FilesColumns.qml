@@ -118,7 +118,7 @@ Item {
                         width: parent.width - 32
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 16
-                        component Line: KText { width: about.width; horizontalAlignment: Text.AlignHCenter; size: 11.5; color: Theme.muted }
+                        component Line: KText { width: parent?.width ?? 0; horizontalAlignment: Text.AlignHCenter; size: 11.5; color: Theme.muted }
                         Line { text: root.shown.displayName; size: 13; weight: Font.DemiBold; color: Theme.text; wrapMode: Text.Wrap }
                         Item { width: 1; height: 2 }
                         Line { text: root.shown.kindText + " · " + root.shown.sizeText }

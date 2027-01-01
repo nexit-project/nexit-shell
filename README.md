@@ -1,9 +1,9 @@
 # Klara in C++ and QML
 
 The Klara desktop from `klara/` (Dart/Flutter), rewritten in C++23, Qt 6 and
-QML. First stage: the windows, their style, and everything around them (Dock,
-Pane, menus, Overview, Workspaces, Alt+Tab, app grid). `klara/` stays as the
-reference.
+QML. So far: the windows, their style, everything around them (Dock, Pane,
+menus, Overview, Workspaces, Alt+Tab, app grid), and Klara Files with the icons
+on the desktop. `klara/` stays as the reference.
 
 ## Build
 
@@ -47,11 +47,36 @@ Dock and the app grid connect by themselves, others with
 | Ctrl+Super+D | Dark mode |
 | Shift while minimizing | Slow motion |
 
+In Klara Files and on the desktop:
+
+| | |
+|---|---|
+| Ctrl+1, 2, 3, 4 | Icons, List, Columns, Gallery |
+| Space | Preview |
+| F2, Enter | Rename |
+| Ctrl+O, Alt+Down | Open |
+| Alt+Up, Ctrl+[, Ctrl+] | Parent folder, back, forward |
+| Ctrl+Shift+N | New folder |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; Ctrl+Alt+V moves |
+| Ctrl+D | Duplicate |
+| Delete, Shift+Delete | To the Trash, delete for good |
+| Ctrl+Shift+Backspace | Empty the Trash |
+| Ctrl+Z | Undo |
+| Ctrl+I | Properties |
+| Ctrl+F | Search |
+| Ctrl+Shift+. | Hidden files |
+| Alt while dropping | Copy instead of move |
+
+`~/.config/klara/files.json` says how new windows look. Not there yet: mounting
+and ejecting disks, pods and AppImages, the file chooser for other programs, and
+Skal; for programs in a terminal `KLARA_TERMINAL` names one.
+
 ## Where things are
 
 | | |
 |---|---|
 | `src/core` | The state of the desktop; no interface |
+| `src/files` | Klara Files: what it does with files, and its models |
 | `src/ui` | Models and items for QML: windows, Dock, glass, genie |
 | `src/wayland` | The compositor, and the style given to programs |
 | `src/style`, `style/` | The Qt style and the GTK theme |

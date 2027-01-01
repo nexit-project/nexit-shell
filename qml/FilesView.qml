@@ -114,7 +114,7 @@ Item {
         anchors.fill: parent
         PointHandler {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onActiveChanged: if (active) Sora.shell.focusWindow(root.win.windowId)
+            onActiveChanged: if (active) Files.activateWindow(root.win.windowId)
         }
     }
 }

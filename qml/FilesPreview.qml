@@ -8,7 +8,7 @@ Item {
     readonly property var wanted: Files.preview
     readonly property bool open: wanted.entry !== undefined
     property var shown: null        // also while it fades out
-    onWantedChanged: if (open) shown = wanted
+    onWantedChanged: if (wanted.entry !== undefined) shown = wanted // `open` may not know yet
     property real t: open ? 1 : 0
     Behavior on t { NumberAnimation { duration: Theme.medium; easing.type: Easing.BezierSpline; easing.bezierCurve: root.open ? Theme.easeOutBack : Theme.easeInCubic } }
 

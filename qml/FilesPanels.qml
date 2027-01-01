@@ -4,6 +4,9 @@ import QtQuick
 Item {
     id: root
 
+    component Gap: Item { width: 1 }
+    component Line: Rectangle { width: parent?.width ?? 0; height: 1; color: Theme.ink(0x14) }
+
     readonly property var dialog: Files.dialog
     readonly property var info: Files.info
     readonly property var progress: Files.progress
@@ -61,9 +64,6 @@ Item {
                 x: 16
                 y: 38
                 width: parent.width - 32
-
-                component Gap: Item { width: 1 }
-                component Line: Rectangle { width: rows.width; height: 1; color: Theme.ink(0x14) }
 
                 Item {
                     width: parent.width
@@ -190,8 +190,6 @@ Item {
                 x: 20
                 y: 22
                 width: 260
-
-                component Gap: Item { width: 1 }
 
                 AppIcon { anchors.horizontalCenter: parent.horizontalCenter; size: 56; iconName: root.dialog.icon ?? "" }
                 Gap { height: 12 }

@@ -8,10 +8,11 @@ Item {
 
     component Head: Item {
         id: head
+        required property FilesWindow files
         property string title
         property int sort
         property bool toRight: false
-        readonly property bool chosen: root.files.sort === sort
+        readonly property bool chosen: files.sort === sort
         height: 25
         Row {
             x: head.toRight ? head.width - width - 8 : 8
@@ -23,13 +24,13 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 name: "chevron"
                 size: 9
-                rotation: root.files.ascending ? -90 : 90
+                rotation: head.files.ascending ? -90 : 90
                 color: Theme.ink(0x99)
             }
         }
         MouseArea {
             anchors.fill: parent
-            onClicked: root.files.sortBy(head.sort)
+            onClicked: head.files.sortBy(head.sort)
         }
     }
     component Cell: KText {
@@ -44,10 +45,10 @@ Item {
     readonly property real _size: _kind - 84
     readonly property real _date: _size - 170
 
-    Head { x: 36; width: root._date - x; title: "Name"; sort: FilesWindow.Name }
-    Head { x: root._date; width: 170; title: "Date Modified"; sort: FilesWindow.Modified }
-    Head { x: root._size; width: 84; title: "Size"; sort: FilesWindow.Size; toRight: true }
-    Head { x: root._kind; width: 150; title: "Kind"; sort: FilesWindow.Kind }
+    Head { files: root.files; x: 36; width: root._date - x; title: "Name"; sort: FilesWindow.Name }
+    Head { files: root.files; x: root._date; width: 170; title: "Date Modified"; sort: FilesWindow.Modified }
+    Head { files: root.files; x: root._size; width: 84; title: "Size"; sort: FilesWindow.Size; toRight: true }
+    Head { files: root.files; x: root._kind; width: 150; title: "Kind"; sort: FilesWindow.Kind }
     Rectangle {
         y: 25
         width: parent.width

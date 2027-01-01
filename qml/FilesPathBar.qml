@@ -19,8 +19,8 @@ Item {
         height: parent.height
         clip: true
         Row {
-            // The end stays in view.
-            x: Math.min(0, parent.width - width)
+            // At the right; the end stays in view.
+            x: parent.width - width
             y: 1
             height: 25
             Repeater {

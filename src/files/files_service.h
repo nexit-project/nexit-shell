@@ -78,6 +78,7 @@ public:
     /// In its folder, selected.
     void reveal(const QString &path) { openFolder(FileOps::parentOf(path), {path}); }
     Q_INVOKABLE void activateDesktop();
+    Q_INVOKABLE void activateWindow(int windowId);
     /// The window with the keyboard; null if the desktop or another app has it.
     [[nodiscard]] FilesWindow *activeWindow() const;
 
@@ -99,6 +100,7 @@ public:
     // Panels
     Q_INVOKABLE void answer(int button);
     Q_INVOKABLE void closePreview();
+    Q_INVOKABLE [[nodiscard]] QSize pictureSize(const QString &path) const; ///< As it is shown; empty: unknown.
     Q_INVOKABLE void stepPreview(int by);
     Q_INVOKABLE void closeInfo();
     Q_INVOKABLE void setDefaultApp(int index); ///< Of `info.apps`.
@@ -217,7 +219,6 @@ private:
     std::optional<Info> m_info;
     std::shared_ptr<Progress> m_progress;
     QList<Step> m_undo, m_redo;
-    bool m_cut = false;
     QFileSystemWatcher m_watcher;
     bool m_trashFull = false;
     QString m_typed;

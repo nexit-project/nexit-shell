@@ -30,7 +30,8 @@ private:
 /// The icons on the desktop: what is in the Desktop folder.
 class DesktopModel : public EntryList {
     Q_OBJECT
-    QML_ANONYMOUS
+    QML_ELEMENT
+    QML_UNCREATABLE("made by Klara Files")
     Q_PROPERTY(QString path READ path CONSTANT)
     Q_PROPERTY(QRectF area MEMBER m_area WRITE setArea NOTIFY changed)
     Q_PROPERTY(QString renaming MEMBER m_renaming NOTIFY changed)

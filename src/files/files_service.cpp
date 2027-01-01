@@ -1,6 +1,7 @@
 #include "files_service.h"
 
 #include <QClipboard>
+#include <QImageReader>
 #include <QGuiApplication>
 #include <QMimeData>
 
@@ -211,6 +212,13 @@ void FilesService::activateDesktop()
     m_shell->focusDesktop();
     if (m_desktopActive) return;
     m_desktopActive = true;
+    emit desktopActiveChanged();
+}
+
+void FilesService::activateWindow(int windowId)
+{
+    m_shell->focusWindow(windowId);
+    if (!std::exchange(m_desktopActive, false)) return;
     emit desktopActiveChanged();
 }
 
@@ -448,6 +456,13 @@ void FilesService::closePreview()
     if (m_preview.isEmpty()) return;
     m_preview.clear();
     emit previewChanged();
+}
+
+QSize FilesService::pictureSize(const QString &path) const
+{
+    const QImageReader reader(path);
+    const QSize size = reader.size();
+    return reader.transformation() & QImageIOHandler::TransformationRotate90 ? size.transposed() : size;
 }
 
 void FilesService::stepPreview(int by)
@@ -788,6 +803,9 @@ void FilesService::moveTo(const QStringList &paths, const QString &dir)
 
 // ── clipboard ───────────────────────────────────────────────────────────────
 
+/// KDE's mark for files that were cut; others read it too.
+static const QString kCutMark = u"application/x-kde-cutselection"_s;
+
 void FilesService::copyItems(const FileList &items, bool cut)
 {
     if (items.isEmpty()) return;
@@ -796,8 +814,8 @@ void FilesService::copyItems(const FileList &items, bool cut)
     for (const auto &e : items) urls << QUrl::fromLocalFile(e.path);
     data->setUrls(urls);
     data->setText(pathsOf(items).join(u'\n'));
+    if (cut) data->setData(kCutMark, "1");
     QGuiApplication::clipboard()->setMimeData(data);
-    m_cut = cut;
 }
 
 void FilesService::copyPaths(const FileList &items)
@@ -828,9 +846,8 @@ void FilesService::paste(const QString &dir, bool move)
 {
     const auto items = clipboard();
     if (items.isEmpty() || m_ops.inTrash(dir)) return;
-    // Cut by us, and nobody has copied anything since.
-    if (!move && !(m_cut && QGuiApplication::clipboard()->ownsClipboard())) return copyTo(items, dir);
-    m_cut = false;
+    const auto *data = QGuiApplication::clipboard()->mimeData();
+    if (!move && !(data && data->data(kCutMark) == "1")) return copyTo(items, dir);
     QGuiApplication::clipboard()->clear();
     drop(items, dir, false);
 }
