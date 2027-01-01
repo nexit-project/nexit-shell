@@ -6,14 +6,10 @@ Item {
 
     required property TrackedWindow win
     required property bool focused
-    property FilesWindow files: Files.windowFor(win.windowId)
+    readonly property FilesWindow files: Files.windowFor(win.windowId)
     readonly property bool active: focused && !Files.desktopActive
 
-    Component.onDestruction: {
-        const id = win.windowId;
-        files = null;
-        Files.release(id);
-    }
+    Component.onDestruction: Files.release(win.windowId)
 
     Item {
         // The sidebar slides out to the left.
