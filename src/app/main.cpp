@@ -1,5 +1,6 @@
 #include "core/simulated_shell.h"
 #include "dev_driver.h"
+#include "skal/skal_service.h"
 #include "sora.h"
 #include "ui/icons.h"
 #include "ui/wallpaper.h"
@@ -34,7 +35,7 @@ void quitOnSignals(QObject *parent)
 
 /// The first of these folders that is there: in the build, installed, or the
 /// one in the sources.
-[[maybe_unused]] QString folder(const QStringList &places)
+QString folder(const QStringList &places)
 {
     for (const auto &p : places)
         if (const QString dir = QDir::cleanPath(QCoreApplication::applicationDirPath() + u'/' + p); QDir(dir).exists()) return dir;
@@ -67,9 +68,18 @@ int main(int argc, char *argv[])
 
     quitOnSignals(&app);
     const auto shell = makeShell();
-    nexit::Sora sora(shell.get());
-    nexit::FilesService files(shell.get());
+    QStringList wallpapers = qEnvironmentVariable("KLARA_WALLPAPERS").split(u':', Qt::SkipEmptyParts);
+    if (wallpapers.isEmpty()) wallpapers << folder({QStringLiteral("../share/klara/wallpapers"), QStringLiteral(KLARA_SOURCE_WALLPAPERS)});
+    nexit::Sora sora(shell.get(), wallpapers);
+    const auto disks = nexit::DiskSource::ofSystem();
+    nexit::FilesSetup setup;
+    setup.disks = disks.get();
+    nexit::FilesService files(shell.get(), setup);
     sora.setFiles(&files);
+    nexit::SkalService skal(shell.get(), nexit::Places::defaultConfig() + QStringLiteral("/klara/skal.json"));
+    skal.listen();
+    nexit::Session session(shell.get(), &files);
+    sora.setSession(&session);
     // What still runs on other threads ends before the program does.
     const auto wait = qScopeGuard([] { QThreadPool::globalInstance()->waitForDone(); });
 
@@ -84,6 +94,7 @@ int main(int argc, char *argv[])
         sora.surfaces = [wayland](int id) { return wayland->clientOf(id); };
     }
 #endif
+    session.restore().detach();
     if (const QString script = qEnvironmentVariable("KLARA_SCRIPT"); !script.isEmpty() && !engine.rootObjects().isEmpty())
         new nexit::DevDriver(qobject_cast<QQuickWindow *>(engine.rootObjects().first()), script, &app);
     return QGuiApplication::exec();

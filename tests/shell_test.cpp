@@ -272,6 +272,49 @@ private slots:
         QCOMPARE(s.focusedAppId(), u"a"_s);
     }
 
+    void menusSayWhatCanBeDone()
+    {
+        Shell s;
+        const auto item = [&](const QString &app, const QString &id) {
+            for (const auto &m : s.appMenus(app))
+                for (const auto &e : m.toMap()[u"items"_s].toList())
+                    if (e.toMap()[u"id"_s] == id) return e.toMap();
+            return QVariantMap();
+        };
+        const auto enabled = [&](const QString &id) { return item(u"a"_s, id)[u"enabled"_s].toBool(); };
+        for (const auto &id : {u"close_window"_s, u"minimize"_s, u"zoom"_s, u"enter_fullscreen"_s, u"copy"_s, u"hide"_s, u"show_all"_s}) QVERIFY2(!enabled(id), qPrintable(id));
+        QVERIFY(enabled(u"new_window"_s));
+
+        const int one = s.openWindow(u"a"_s, u"One"_s), two = s.openWindow(u"a"_s, u"Two"_s);
+        for (const auto &id : {u"close_window"_s, u"minimize"_s, u"zoom"_s, u"enter_fullscreen"_s, u"copy"_s, u"hide"_s}) QVERIFY2(enabled(id), qPrintable(id));
+        QVERIFY(enabled(u"hide_others"_s));
+        s.minimizeWindow(s.ids().first()); // that of Klara Files
+        QVERIFY(!enabled(u"hide_others"_s));
+
+        // The open windows are in the Window menu, the front one with a mark.
+        const QString first = u"window:%1"_s.arg(one), second = u"window:%1"_s.arg(two);
+        QCOMPARE(item(u"a"_s, first)[u"label"_s], u"One"_s);
+        QVERIFY(!item(u"a"_s, first)[u"checked"_s].toBool() && item(u"a"_s, second)[u"checked"_s].toBool());
+        s.minimizeWindow(one);
+        s.performMenuAction(u"a"_s, first);
+        QVERIFY(!s.windowById(one)->minimized);
+        QCOMPARE(s.focusedWindowId(), one);
+
+        s.toggleFullscreen(one);
+        QCOMPARE(item(u"a"_s, u"enter_fullscreen"_s)[u"label"_s], u"Exit Full Screen"_s);
+        QVERIFY(!enabled(u"minimize"_s) && !enabled(u"zoom"_s));
+        s.toggleFullscreen(one);
+        s.performMenuAction(u"a"_s, u"hide"_s);
+        QVERIFY(enabled(u"show_all"_s) && !enabled(u"hide"_s));
+
+        // An app knows more about its own.
+        s.registerMenuState(u"b"_s, [](const QString &id) { return id == "undo"_L1 ? std::optional(MenuItemState{true, true, u"Undo Typing"_s}) : std::nullopt; });
+        s.openWindow(u"b"_s);
+        QCOMPARE(item(u"b"_s, u"undo"_s)[u"label"_s], u"Undo Typing"_s);
+        QVERIFY(item(u"b"_s, u"undo"_s)[u"checked"_s].toBool());
+        QCOMPARE(item(u"b"_s, u"redo"_s)[u"label"_s], u"Redo"_s);
+    }
+
     void forceQuitDoesNotAsk()
     {
         Shell s;

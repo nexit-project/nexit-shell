@@ -18,8 +18,10 @@ namespace {
 Sora *s_instance = nullptr;
 }
 
-Sora::Sora(ShellController *shell, QObject *parent) : QObject(parent), m_shell(shell), m_switcher(shell)
+Sora::Sora(ShellController *shell, const QStringList &wallpapers, QObject *parent)
+    : QObject(parent), m_shell(shell), m_switcher(shell), m_wallpapers(wallpapers, Places::defaultConfig() + u"/klara/appearance.json"_s)
 {
+    connect(&m_wallpapers, &Wallpapers::changed, this, &Sora::wallpaperChanged);
     s_instance = this;
     connect(shell, &ShellController::changed, this, [this] {
         ++m_revision;
@@ -42,6 +44,7 @@ Sora::Sora(ShellController *shell, QObject *parent) : QObject(parent), m_shell(s
 Sora::~Sora()
 {
     m_shell->onAppAction = {};
+    m_shell->unregisterMenuState({});
     s_instance = nullptr;
 }
 
@@ -112,7 +115,7 @@ void Sora::onSystemAction(const QString &id)
     if (id == "about_klara"_L1) openPanel(u"about"_s);
     else if (id == "force_quit"_L1) openPanel(u"force_quit"_s);
     else if (id == "klara_settings"_L1) m_shell->activate(kSettingsAppId);
-    else emit systemAction(id);
+    else if (m_session) m_session->act(id);
 }
 
 bool Sora::onAppAction(const QString &appId, const QString &action)
@@ -164,10 +167,56 @@ QObject *Sora::surfaceOf(int windowId) const
     return surfaces ? surfaces(windowId) : nullptr;
 }
 
-QUrl Sora::wallpaper(const QString &kind, double width, double height, double ratio) const
+void Sora::setFiles(FilesService *files)
+{
+    m_files = files;
+    connect(files, &FilesService::wallpaperWanted, this, [this] { openPanel(u"wallpaper"_s); });
+}
+
+void Sora::setSession(Session *session)
+{
+    m_session = session;
+    m_shell->registerMenuState({}, [session](const QString &id) -> std::optional<MenuItemState> {
+        static const QSet<QString> missing{u"search"_s, u"clipboard"_s, u"lock"_s}; // not made yet
+        static const QSet<QString> leaving{u"sleep"_s, u"restart"_s, u"shutdown"_s, u"logout"_s};
+        if (missing.contains(id)) return MenuItemState{.enabled = false};
+        if (leaving.contains(id)) return MenuItemState{.enabled = session->can(id)};
+        return std::nullopt;
+    });
+}
+
+QString Sora::picture() const
+{
+    QString file = qEnvironmentVariable("KLARA_WALLPAPER");
+    if (const auto *c = m_wallpapers.current(); file.isEmpty() && c) file = c->file;
+    return QString::fromLatin1(file.toUtf8().toBase64(QByteArray::Base64UrlEncoding));
+}
+
+QVariantList Sora::wallpapers() const
+{
+    QVariantList out;
+    for (const auto &c : m_wallpapers.choices())
+        out << QVariantMap{{u"id"_s, c.id}, {u"name"_s, c.name}, {u"picture"_s, QUrl::fromLocalFile(c.file)}, {u"chosen"_s, &c == m_wallpapers.current()}};
+    return out;
+}
+
+void Sora::browseWallpaper()
+{
+    if (!m_files) return;
+    closePanel();
+    auto *session = m_files->choose({.appId = u"klara.wallpaper"_s, .title = u"Choose a Wallpaper"_s, .accept = u"Choose"_s,
+                                     .filters = {{u"Pictures"_s, {}, {u"image/*"_s}}}, .folder = m_files->places().pathOf(Place::Pictures)});
+    [](Sora *self, Answer<std::optional<ChooserResult>> answer) -> Task<> {
+        const QPointer<Sora> there(self);
+        const auto result = co_await answer;
+        if (there && result) self->chooseWallpaper(result->paths.first());
+    }(this, session->answer()).detach();
+}
+
+QUrl Sora::wallpaper(const QString &picture, const QString &kind, double width, double height, double ratio) const
 {
     if (width < 1 || height < 1) return {};
-    return QUrl(u"image://wallpaper/%1/%2x%3/%4"_s.arg(kind).arg(std::lround(width * ratio)).arg(std::lround(height * ratio)).arg(ratio));
+    return QUrl(u"image://wallpaper/%1/%2x%3/%4/%5"_s.arg(kind).arg(std::lround(width * ratio)).arg(std::lround(height * ratio)).arg(ratio).arg(picture));
 }
 
 double Sora::easeOutCubic(double t) const
@@ -223,6 +272,7 @@ bool Sora::handleKey(const QKeyEvent &event)
         const bool altUp = !press && key == Qt::Key_Alt, superUp = !press && (key == Qt::Key_Meta || key == Qt::Key_Super_L || key == Qt::Key_Super_R);
         return m_switcher.handleKey(key, press, alt && !altUp, super && !superUp, shift);
     }
+    if (m_session && m_session->asking()) return m_session->handleKey(event);
     if (!press) return false;
     if (super && key == Qt::Key_Q && (ctrl || shift)) {
         if (down) onSystemAction(ctrl ? u"lock"_s : u"logout"_s);
@@ -233,7 +283,7 @@ bool Sora::handleKey(const QKeyEvent &event)
         return true;
     }
     if (!m_panel.isEmpty()) return false;
-    if (m_files && m_files->asking()) return m_files->handleKey(event);
+    if (m_files && (m_files->asking() || (m_files->chooser() && !m_menuOpen))) return m_files->handleKey(event);
     if (key == Qt::Key_F4 && !alt) {
         if (down) m_shell->setAppGrid(!m_shell->appGridOpen());
         return true;

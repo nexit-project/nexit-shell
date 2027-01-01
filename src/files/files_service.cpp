@@ -71,7 +71,7 @@ std::pair<qint64, qint64> measure(const QString &path, const std::atomic_bool &s
 } // namespace
 
 FilesService::FilesService(ShellController *shell, const FilesSetup &setup, QObject *parent)
-    : QObject(parent), m_shell(shell), m_ops(setup.trash), m_places(m_ops.trashFiles(), setup.home, setup.config),
+    : QObject(parent), m_shell(shell), m_ops(setup.trash), m_places(m_ops.trashFiles(), setup.home, setup.config), m_disks(setup.disks),
       m_openWith(setup.config, setup.data, [shell](const QStringList &argv, const QString &dir) { return shell->run(argv, dir); }),
       m_look(FilesWindow::Look::read(setup.config + "/klara/files.json"_L1))
 {
@@ -79,7 +79,12 @@ FilesService::FilesService(ShellController *shell, const FilesSetup &setup, QObj
     m_places.ensure();
     m_desktop = std::make_unique<DesktopModel>(m_places.pathOf(Place::Desktop));
     QQmlEngine::setObjectOwnership(m_desktop.get(), QQmlEngine::CppOwnership);
+    connect(&m_chooser, &FileChooser::currentChanged, this, [this] {
+        m_shell->setModal(&m_chooser, m_chooser.current());
+        emit chooserChanged();
+    });
     shell->registerMenuHandler(kFilesAppId, [this](const QString &id) { return handleMenu(id); });
+    shell->registerMenuState(kFilesAppId, [this](const QString &id) { return menuState(id); });
     connect(shell, &ShellController::changed, this, &FilesService::onShell);
     onShell();
 
@@ -92,6 +97,8 @@ FilesService::FilesService(ShellController *shell, const FilesSetup &setup, QObj
         else findVolumes().detach();
     });
     m_trashFull = !m_ops.trashIsEmpty();
+    if (m_disks) connect(m_disks, &DiskSource::changed, this, &FilesService::setVolumes);
+    setVolumes();
     findVolumes().detach();
 }
 
@@ -99,7 +106,10 @@ FilesService::~FilesService()
 {
     closeInfo();
     m_shell->unregisterMenuHandler(kFilesAppId);
+    m_shell->unregisterMenuState(kFilesAppId);
     m_shell->setModal(this, false);
+    m_shell->setModal(&m_chooser, false);
+    m_chooser.disconnect(this);
     if (s_instance == this) s_instance = nullptr;
 }
 
@@ -111,39 +121,106 @@ FilesService *FilesService::create(QQmlEngine *, QJSEngine *)
 
 // ── places ──────────────────────────────────────────────────────────────────
 
+QVariantList FilesService::rows(std::initializer_list<Place> places) const
+{
+    QVariantList out;
+    for (const auto p : places)
+        out << QVariantMap{{u"title"_s, Places::label(p)}, {u"path"_s, m_places.pathOf(p)},
+                           {u"icon"_s, p == Place::Trash && m_trashFull ? u"user-trash-full"_s : Places::icon(p)}};
+    return out;
+}
+
+QVariantList FilesService::locations(bool own) const
+{
+    QVariantList out = rows({Place::Computer});
+    for (const auto &v : m_places.volumes)
+        if (own || !v.path.isEmpty())
+            out << QVariantMap{{u"title"_s, v.name}, {u"path"_s, v.path}, {u"icon"_s, u"drive-harddisk"_s}, {u"device"_s, v.device}, {u"ejects"_s, v.ejects}};
+    return own ? out + rows({Place::Trash}) : out;
+}
+
 QVariantList FilesService::sidebar() const
 {
-    const auto row = [&](Place p) {
-        return QVariantMap{{u"title"_s, Places::label(p)}, {u"path"_s, m_places.pathOf(p)},
-                           {u"icon"_s, p == Place::Trash && m_trashFull ? u"user-trash-full"_s : Places::icon(p)}};
-    };
-    const auto rows = [&](std::initializer_list<Place> places) {
-        QVariantList out;
-        for (const auto p : places) out << row(p);
-        return out;
-    };
-    QVariantList locations = rows({Place::Computer});
-    for (const auto &v : m_places.volumes) locations << QVariantMap{{u"title"_s, v.name}, {u"path"_s, v.path}, {u"icon"_s, u"drive-harddisk"_s}};
-    locations << row(Place::Trash);
     return {
         QVariantMap{{u"title"_s, u"Favourites"_s}, {u"items"_s, rows({Place::Applications, Place::Desktop, Place::Documents, Place::Downloads, Place::Home})}},
         QVariantMap{{u"title"_s, u"Media"_s}, {u"items"_s, rows({Place::Pictures, Place::Music, Place::Videos})}},
-        QVariantMap{{u"title"_s, u"Locations"_s}, {u"items"_s, locations}},
+        QVariantMap{{u"title"_s, u"Locations"_s}, {u"items"_s, locations(true)}},
+    };
+}
+
+QVariantList FilesService::chooserSidebar() const
+{
+    return {
+        QVariantMap{{u"title"_s, u"Favourites"_s}, {u"items"_s, rows({Place::Home, Place::Desktop, Place::Documents, Place::Downloads})}},
+        QVariantMap{{u"title"_s, u"Media"_s}, {u"items"_s, rows({Place::Pictures, Place::Music, Place::Videos})}},
+        QVariantMap{{u"title"_s, u"Locations"_s}, {u"items"_s, locations(false)}},
     };
 }
 
 Task<> FilesService::findVolumes()
 {
-    const auto now = co_await Background(this, [folders = m_places.mountFolders()] { return Places::findVolumes(folders); });
-    if (now == m_places.volumes) co_return;
+    m_found = co_await Background(this, [folders = m_places.mountFolders()] { return Places::findVolumes(folders); });
+    setVolumes();
+}
+
+void FilesService::setVolumes()
+{
+    QList<Volume> now = m_disks ? m_disks->volumes() : QList<Volume>();
+    for (const auto &v : std::as_const(m_found))
+        if (!std::ranges::contains(now, v.path, &Volume::path)) now << v;
+    if (now == m_places.volumes) return;
     const auto before = std::exchange(m_places.volumes, now);
-    // Windows on a disk that is gone go home.
-    for (const auto &v : before) {
-        if (now.contains(v)) continue;
-        for (const auto &[id, w] : m_windows)
-            if (w->path() == v.path || w->path().startsWith(v.path + u'/')) w->leave(m_places.pathOf(Place::Home));
-    }
+    for (const auto &v : before)
+        if (!v.path.isEmpty() && !std::ranges::contains(now, v.path, &Volume::path)) leave(v.path);
     emit sidebarChanged();
+}
+
+void FilesService::leave(const QString &folder)
+{
+    const auto within = [&](const QString &p) { return p == folder || p.startsWith(folder + u'/'); };
+    if (std::ranges::any_of(m_preview, within, &FileEntry::path)) closePreview();
+    if (m_info && within(m_info->entry.path)) closeInfo();
+    for (auto *w : allWindows())
+        if (within(w->folder())) w->leave(m_places.pathOf(Place::Home));
+}
+
+void FilesService::openVolume(const QString &device, FilesWindow *window)
+{
+    const auto v = std::ranges::find(m_places.volumes, device, &Volume::device);
+    if (m_disks && !device.isEmpty() && v != m_places.volumes.end()) mountAndOpen(*v, window).detach();
+}
+
+Task<> FilesService::mountAndOpen(Volume v, QPointer<FilesWindow> window)
+{
+    const QPointer<FilesService> self(this);
+    const bool inWindow = window;
+    if (v.path.isEmpty()) {
+        const auto [path, error] = co_await m_disks->mount(v.device);
+        if (!self) co_return;
+        if (!error.isEmpty()) {
+            alert(u"“%1” could not be opened."_s.arg(v.name), error);
+            co_return;
+        }
+        v.path = path;
+    }
+    if (window) window->go(v.path);
+    else if (!inWindow) openFolder(v.path);
+}
+
+void FilesService::eject(const QString &device)
+{
+    const auto v = std::ranges::find(m_places.volumes, device, &Volume::device);
+    if (m_disks && !device.isEmpty() && v != m_places.volumes.end()) unmount(*v).detach();
+}
+
+Task<> FilesService::unmount(Volume v)
+{
+    // Our own windows would keep it busy.
+    for (const auto &other : QList(m_places.volumes))
+        if (!other.path.isEmpty() && (other.device == v.device || (!v.disk.isEmpty() && other.disk == v.disk))) leave(other.path);
+    const QPointer<FilesService> self(this);
+    const auto result = co_await m_disks->eject(v.device);
+    if (self && !result.error.isEmpty()) alert(u"“%1” could not be ejected."_s.arg(v.name), result.error);
 }
 
 void FilesService::checkTrash()
@@ -235,10 +312,18 @@ FilesService::Target FilesService::target() const
     return {w, w ? w->selected() : m_desktop->selected(), w ? w->path() : m_desktop->path()};
 }
 
+QList<FilesWindow *> FilesService::allWindows() const
+{
+    QList<FilesWindow *> out;
+    for (const auto &[id, w] : m_windows) out << w.get();
+    if (auto *s = chooser()) out << s->files();
+    return out;
+}
+
 void FilesService::refresh()
 {
     m_desktop->reload();
-    for (const auto &[id, w] : m_windows) w->reload();
+    for (auto *w : allWindows()) w->reload();
     checkTrash();
 }
 
@@ -247,8 +332,8 @@ void FilesService::select(const QString &dir, const QStringList &paths, bool ren
     // Only one of them can have the name field.
     auto *active = activeWindow();
     if (dir == m_desktop->path()) m_desktop->select(paths, rename && !active);
-    for (const auto &[id, w] : m_windows)
-        if (w->path() == dir && !w->isSearching()) w->select(paths, rename && w.get() == active);
+    for (auto *w : allWindows())
+        if (w->path() == dir && !w->isSearching()) w->select(paths, rename && w == active);
 }
 
 // ── dialogs ─────────────────────────────────────────────────────────────────
@@ -352,6 +437,7 @@ void FilesService::open(const QString &path, FilesWindow *window)
 {
     const auto e = entryAt(path);
     if (!e) return;
+    if (auto *s = chooser(); s && window == s->files()) return s->open(*e);
     openEntry(*e, window, window ? window->entries()->entries() : m_desktop->entries()).detach();
 }
 
@@ -437,6 +523,7 @@ QList<OpeningApp> FilesService::appsForAll(const FileList &items)
 
 void FilesService::openTerminal(const QString &dir)
 {
+    if (m_shell->openTerminal) return m_shell->openTerminal(dir);
     const QStringList terminal = terminalProgram();
     if (terminal.isEmpty() || !m_shell->run(terminal, dir)) alert(u"The application can’t be opened."_s, u"No terminal is installed."_s);
 }
@@ -874,14 +961,15 @@ QVariantList FilesService::contextMenu(FilesWindow *window, bool background)
         if (!trash) {
             const auto n = clipboard().size();
             line();
-            add(u"paste"_s, n > 1 ? u"Paste %1 Items"_s.arg(n) : n == 1 ? u"Paste Item"_s : u"Paste"_s, {}, n > 0);
+            add(u"paste"_s, pasteLabel(n), {}, n > 0);
         }
         line();
         if (window) {
-            add(u"show_hidden"_s, u"Show Hidden Files"_s, u"Ctrl+Shift+."_s);
+            out.emplace_back(MenuAction{u"show_hidden"_s, u"Show Hidden Files"_s, u"Ctrl+Shift+."_s, true, window->showsHidden()});
         } else {
             add(u"show_desktop"_s, u"Show Desktop in Klara Files"_s);
             add(u"arrange_icons"_s, u"Arrange Icons"_s);
+            add(u"change_wallpaper"_s, u"Change Wallpaper…"_s);
         }
         add(u"open_terminal"_s, u"Open in Terminal"_s);
         return toVariant(out);
@@ -942,6 +1030,48 @@ void FilesService::contextAction(const QString &id)
 
 bool FilesService::handleMenu(const QString &id) { return perform(id, target()); }
 
+QString FilesService::pasteLabel(qsizetype n)
+{
+    return n > 1 ? u"Paste %1 Items"_s.arg(n) : n == 1 ? u"Paste Item"_s : u"Paste"_s;
+}
+
+std::optional<MenuItemState> FilesService::menuState(const QString &id) const
+{
+    static const QHash<QString, int> views{{u"view_icons"_s, FilesWindow::Icons}, {u"view_list"_s, FilesWindow::List},
+                                           {u"view_columns"_s, FilesWindow::Columns}, {u"view_gallery"_s, FilesWindow::Gallery}};
+    static const QHash<QString, int> sorts{{u"sort_name"_s, FilesWindow::Name}, {u"sort_kind"_s, FilesWindow::Kind},
+                                           {u"sort_modified"_s, FilesWindow::Modified}, {u"sort_size"_s, FilesWindow::Size}};
+    const auto when = [](bool enabled, const QString &label = {}) { return MenuItemState{enabled, false, label}; };
+    const Target t = target();
+    const auto *w = t.window.get();
+    if (const auto v = views.constFind(id); v != views.cend()) return MenuItemState{w != nullptr, w && w->view() == *v, {}};
+    if (const auto s = sorts.constFind(id); s != sorts.cend()) return MenuItemState{w != nullptr, w && w->sort() == *s, {}};
+    if (id == "show_hidden"_L1) return MenuItemState{w != nullptr, w && w->showsHidden(), {}};
+    if (id == "toggle_sidebar"_L1) return when(w, !w || w->showsSidebar() ? u"Hide Sidebar"_s : u"Show Sidebar"_s);
+    if (id == "find"_L1) return when(w);
+    if (id == "arrange_icons"_L1) return when(!w);
+    if (id == "go_back"_L1) return when(w && w->canGoBack());
+    if (id == "go_forward"_L1) return when(w && w->canGoForward());
+    if (id == "go_parent"_L1) return when(w && w->path() != "/"_L1);
+
+    if (id == "undo"_L1) return m_undo.isEmpty() ? when(false) : when(true, u"Undo "_s + m_undo.last().label);
+    if (id == "redo"_L1) return m_redo.isEmpty() ? when(false) : when(true, u"Redo "_s + m_redo.last().label);
+
+    const bool trashed = m_ops.inTrash(t.dir) || (!t.items.isEmpty() && std::ranges::all_of(t.items, [this](const FileEntry &e) { return m_ops.inTrash(e.path); }));
+    if (id == "new_folder"_L1 || id == "new_document"_L1) return when(!trashed && QFileInfo(t.dir).isWritable());
+    if (id == "paste"_L1 || id == "move_here"_L1) {
+        const auto n = clipboard().size();
+        return when(n > 0 && !trashed, id == "paste"_L1 ? pasteLabel(n) : n > 1 ? u"Move %1 Items Here"_s.arg(n) : u"Move Item Here"_s);
+    }
+    if (id == "empty_trash"_L1) return when(m_trashFull);
+    if (id == "rename"_L1) return when(t.items.size() == 1 && !trashed);
+    if (id == "restore_from_trash"_L1) return when(!t.items.isEmpty() && trashed);
+    if (id == "preview"_L1 || id == "copy"_L1 || id == "copy_path"_L1) return when(!t.items.isEmpty());
+    static const QSet<QString> onFiles{u"open"_s, u"compress"_s, u"duplicate"_s, u"create_link"_s, u"move_to_trash"_s, u"cut"_s};
+    if (onFiles.contains(id)) return when(!t.items.isEmpty() && !trashed);
+    return std::nullopt;
+}
+
 bool FilesService::perform(const QString &id, const Target &t)
 {
     using Do = void (*)(FilesService &, const Target &);
@@ -980,6 +1110,7 @@ bool FilesService::perform(const QString &id, const Target &t)
         {u"go_parent"_s, [](auto &, auto &t) { if (t.window) t.window->goUp(); }},
         {u"show_desktop"_s, [](auto &f, auto &) { f.openPlace(Place::Desktop); }},
         {u"arrange_icons"_s, [](auto &f, auto &t) { if (!t.window) f.m_desktop->arrange(); }},
+        {u"change_wallpaper"_s, [](auto &f, auto &) { emit f.wallpaperWanted(); }},
         {u"open_terminal"_s, [](auto &f, auto &t) { f.openTerminal(t.dir); }},
         {u"open_terminal_here"_s, [](auto &f, auto &t) { f.openTerminal(t.items.first().path); }},
     };
@@ -1026,6 +1157,7 @@ bool FilesService::handleKey(const QKeyEvent &event)
         else if (down && enter) answer(d.main);
         return true; // nothing else until it is answered
     }
+    if (auto *s = chooser()) return s->handleKey(event);
     if (typing()) return false;
     const bool super = mods & Qt::MetaModifier, cmd = super || mods & Qt::ControlModifier;
     const bool shift = mods & Qt::ShiftModifier, alt = mods & Qt::AltModifier;

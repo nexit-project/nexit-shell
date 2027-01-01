@@ -202,6 +202,7 @@ Item {
                 readonly property real radius: root.win.fullscreen ? 0 : Theme.windowRadius
                 // Klara Files has buttons and title in its sidebar and toolbar.
                 readonly property bool files: root.win.appId === "files"
+                readonly property bool skal: root.win.appId === "skal" // has a title of its own colour
                 readonly property bool client: content.status === Loader.Ready && content.isClient
 
                 Rectangle {
@@ -219,7 +220,7 @@ Item {
                 TitleBar {
                     id: bar
                     z: 1
-                    visible: !frame.files
+                    visible: !frame.files && !frame.skal
                     width: parent.width
                     height: Theme.titleBarHeight
                     topRadius: frame.radius
@@ -247,9 +248,9 @@ Item {
                     id: content
                     readonly property bool isClient: Sora.surfaceOf(root.win.windowId) !== null
                     anchors.fill: parent
-                    anchors.topMargin: frame.files || isClient && root.win.fullscreen ? 0 : Theme.titleBarHeight + 1
+                    anchors.topMargin: frame.files || frame.skal || isClient && root.win.fullscreen ? 0 : Theme.titleBarHeight + 1
                     source: isClient ? "ClientSurface.qml" : ""
-                    sourceComponent: isClient ? null : frame.files ? filesView : placeholder
+                    sourceComponent: isClient ? null : frame.files ? filesView : frame.skal ? skalView : placeholder
                     onLoaded: {
                         if (isClient) {
                             item.win = Qt.binding(() => root.win);
@@ -260,6 +261,10 @@ Item {
                 Component {
                     id: filesView
                     FilesView { win: root.win; focused: root.focused }
+                }
+                Component {
+                    id: skalView
+                    SkalView { win: root.win; focused: root.focused; radius: frame.radius }
                 }
                 Component {
                     id: placeholder

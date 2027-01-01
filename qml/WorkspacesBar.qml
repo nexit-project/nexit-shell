@@ -52,7 +52,7 @@ Row {
                     }
                     Image {
                         anchors.fill: parent
-                        source: Sora.wallpaper("blur0", root.screen.width, root.screen.height, Screen.devicePixelRatio)
+                        source: Sora.wallpaper(Sora.picture, "blur0", root.screen.width, root.screen.height, Screen.devicePixelRatio)
                     }
                     Repeater {
                         model: {

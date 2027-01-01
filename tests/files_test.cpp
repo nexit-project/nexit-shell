@@ -28,13 +28,30 @@ QStringList names(const FileList &list)
     return out;
 }
 
+struct FakeDisks : DiskSource {
+    QList<Volume> list;
+    QString error;
+    Answer<Result> ejecting;
+
+    [[nodiscard]] QList<Volume> volumes() const override { return list; }
+    Answer<Result> mount(const QString &device) override
+    {
+        const Answer<Result> a;
+        a.give({error.isEmpty() ? root + u'/' + device : QString(), error});
+        return a;
+    }
+    Answer<Result> eject(const QString &device) override { return ejecting; }
+    QString root;
+};
+
 /// Klara Files with a home of its own.
 struct Home {
     QTemporaryDir dir;
     SimulatedShell shell{demoCatalog(), demoPinned(), 0ms};
+    FakeDisks disks;
     FilesService files;
 
-    Home() : files(&shell, {dir.path(), at(u".config"_s), at(u"Trash"_s), {at(u"data"_s)}}) {}
+    Home() : files(&shell, {dir.path(), at(u".config"_s), at(u"Trash"_s), {at(u"data"_s)}, &disks}) { disks.root = dir.path(); }
     QString at(const QString &name) const { return dir.path() + u'/' + name; }
     QString make(const QString &name, const QByteArray &text = "x") const
     {
@@ -400,6 +417,156 @@ private slots:
         h.files.release(id);
         QTRY_VERIFY(!w);
         QTest::qWait(50);
+    }
+
+    void menusFollowTheSelection()
+    {
+        Home h;
+        h.make(u"d/one.txt"_s);
+        auto *w = h.open(u"d"_s);
+        const auto state = [&](const QString &id) { return h.files.menuState(id).value_or(MenuItemState{}); };
+        QVERIFY(!state(u"rename"_s).enabled && !state(u"copy"_s).enabled && !state(u"undo"_s).enabled && !state(u"go_back"_s).enabled);
+        QVERIFY(state(u"new_folder"_s).enabled && state(u"go_parent"_s).enabled && !state(u"arrange_icons"_s).enabled);
+        w->select({h.at(u"d/one.txt"_s)});
+        QVERIFY(state(u"rename"_s).enabled && state(u"move_to_trash"_s).enabled && !state(u"restore_from_trash"_s).enabled);
+        h.files.handleMenu(u"copy"_s);
+        QCOMPARE(state(u"paste"_s).label, u"Paste Item"_s);
+        h.files.handleMenu(u"view_list"_s);
+        QVERIFY(state(u"view_list"_s).checked && !state(u"view_icons"_s).checked);
+        QCOMPARE(state(u"toggle_sidebar"_s).label, u"Hide Sidebar"_s);
+        h.files.handleMenu(u"toggle_sidebar"_s);
+        QCOMPARE(state(u"toggle_sidebar"_s).label, u"Show Sidebar"_s);
+        h.files.handleMenu(u"duplicate"_s);
+        QTRY_COMPARE(state(u"undo"_s).label, u"Undo Duplicate"_s);
+        h.files.handleMenu(u"go_home"_s);
+        QVERIFY(state(u"go_back"_s).enabled && !state(u"go_forward"_s).enabled);
+    }
+
+    void disksComeAndGo()
+    {
+        Home h;
+        h.make(u"da0p1/x"_s);
+        h.make(u"da0p2/y"_s);
+        const auto locations = [&] { return h.files.sidebar().last().toMap()[u"items"_s].toList(); };
+        // The host may have some of its own.
+        const auto ours = [](const QVariantList &rows) { return std::ranges::count_if(rows, [](const QVariant &r) { return !r.toMap()[u"device"_s].toString().isEmpty(); }); };
+        h.disks.list = {{u"Stick"_s, {}, u"da0p1"_s, u"da0"_s, true}, {u"More"_s, h.at(u"da0p2"_s), u"da0p2"_s, u"da0"_s, true}};
+        emit h.disks.changed();
+        QCOMPARE(ours(locations()), 2);
+        QCOMPARE(ours(h.files.chooserSidebar().last().toMap()[u"items"_s].toList()), 1);
+        auto *w = h.open(u"da0p2"_s);
+        QCOMPARE(w->title(), u"More"_s);
+
+        h.files.openVolume(u"da0p1"_s, w); // mounts it first
+        QCOMPARE(w->path(), h.at(u"da0p1"_s));
+        h.disks.list[0].path = h.at(u"da0p1"_s);
+        emit h.disks.changed();
+        auto *other = h.open(u"da0p2"_s);
+        h.files.eject(u"da0p1"_s); // both are on it
+        QCOMPARE(w->path(), h.dir.path());
+        QCOMPARE(other->path(), h.dir.path());
+        h.disks.ejecting.give({{}, u"busy"_s});
+        QCOMPARE(h.files.dialog()[u"message"_s].toString(), u"busy"_s);
+        h.files.answer(0);
+
+        w->go(h.at(u"da0p2"_s));
+        h.disks.list.clear(); // unplugged
+        emit h.disks.changed();
+        QCOMPARE(w->path(), h.dir.path());
+        QCOMPARE(ours(locations()), 0);
+    }
+
+    void patterns()
+    {
+        const auto m = [](const QString &glob, const QString &name) { return FileFilter{{}, {glob}, {}}.matches(name); };
+        QVERIFY(m(u"*.png"_s, u"X.PNG"_s));
+        QVERIFY(!m(u"*.png"_s, u"xpng"_s));
+        QVERIFY(m(u"*.[jJ][pP]g"_s, u"a.jpg"_s));
+        QVERIFY(m(u"?.tx[!a]"_s, u"a.txt"_s));
+        QVERIFY(m(u"a["_s, u"a["_s));
+        QVERIFY(m(u"*"_s, u".x"_s));
+    }
+
+    void choosingFiles()
+    {
+        Home h;
+        for (const auto *f : {"a.png", "B.JPG", "notes.txt", ".secret", "Work/x"}) h.make(u"Documents/"_s + QLatin1String(f));
+        const QString docs = h.at(u"Documents"_s);
+        const auto shown = [](ChooserSession *s) { return names(s->files()->entries()->entries()); };
+        std::optional<ChooserResult> got;
+        int answers = 0;
+        const auto wait = [&](ChooserSession *s) {
+            [](Answer<std::optional<ChooserResult>> a, auto &got, int &answers) -> Task<> {
+                got = co_await a;
+                ++answers;
+            }(s->answer(), got, answers).detach();
+        };
+        auto *s = h.files.choose({.appId = u"e"_s, .filters = {{u"Images"_s, {u"*.png"_s}, {u"image/jpeg"_s}}, {u"All"_s, {u"*"_s}, {}}}, .folder = docs});
+        wait(s);
+        QVERIFY(h.shell.shellTakesKeyboard());
+        QTRY_COMPARE(shown(s), (QStringList{u"a.png"_s, u"B.JPG"_s, u"Work"_s}));
+        s->setFilter(1);
+        QCOMPARE(shown(s).size(), 4);
+        QVERIFY(!s->canAccept());
+        s->files()->click(docs + u"/a.png"_s, -1);
+        s->files()->click(docs + u"/notes.txt"_s, -1, true); // only one is wanted
+        s->accept();
+        QCOMPARE(got->paths, QStringList{docs + u"/notes.txt"_s});
+        QCOMPARE(got->filter, 1);
+        QVERIFY(!h.files.chooser() && !h.shell.shellTakesKeyboard());
+
+        // A folder: the one shown, or the one selected. It begins where the program was.
+        wait(s = h.files.choose({.kind = ChooserRequest::OpenFolder, .appId = u"e"_s}));
+        QTRY_COMPARE(shown(s), QStringList{u"Work"_s});
+        s->files()->click(docs + u"/Work"_s, -1);
+        s->accept();
+        QCOMPARE(got->paths, QStringList{docs + u"/Work"_s});
+        wait(s = h.files.choose({.kind = ChooserRequest::OpenFolder, .folder = docs}));
+        s->accept();
+        QCOMPARE(got->paths, QStringList{docs});
+
+        // Keys: into a folder, and away.
+        wait(s = h.files.choose({.folder = docs}));
+        QTRY_COMPARE(shown(s).size(), 4);
+        QVERIFY(h.press(Qt::Key_W, {}, u"w"_s) && h.press(Qt::Key_Return));
+        QCOMPARE(s->files()->path(), docs + u"/Work"_s);
+        QVERIFY(h.press(Qt::Key_Escape));
+        QVERIFY(!got);
+        QCOMPARE(answers, 4);
+    }
+
+    void choosingWhereToSave()
+    {
+        Home h;
+        const QString docs = FileOps::parentOf(h.make(u"Documents/notes.txt"_s));
+        auto *s = h.files.choose({.kind = ChooserRequest::SaveFile, .folder = docs, .name = u"notes.txt"_s});
+        std::optional<ChooserResult> got;
+        [](Answer<std::optional<ChooserResult>> a, auto &got) -> Task<> { got = co_await a; }(s->answer(), got).detach();
+        s->accept();
+        QVERIFY(h.files.asking());
+        h.files.answer(0);
+        QVERIFY(h.files.chooser() == s);
+        s->setProperty("name", u"../x"_s);
+        s->accept();
+        QVERIFY(h.files.asking());
+        h.files.answer(0);
+        s->setProperty("name", u"notes.txt"_s);
+        s->accept();
+        h.files.answer(1);
+        QCOMPARE(got->paths, QStringList{docs + u"/notes.txt"_s});
+
+        s = h.files.choose({.kind = ChooserRequest::SaveFiles, .folder = docs, .names = {u"notes.txt"_s, u"new.txt"_s, u"new.txt"_s}});
+        [](Answer<std::optional<ChooserResult>> a, auto &got) -> Task<> { got = co_await a; }(s->answer(), got).detach();
+        s->accept();
+        QCOMPARE(got->paths, (QStringList{docs + u"/notes 2.txt"_s, docs + u"/new.txt"_s, docs + u"/new 2.txt"_s}));
+
+        // One waits for the other.
+        auto *first = h.files.choose({.title = u"one"_s}), *second = h.files.choose({.title = u"two"_s});
+        QCOMPARE(h.files.chooser()->title(), u"one"_s);
+        first->cancel();
+        QVERIFY(h.files.chooser() == second);
+        second->cancel();
+        QVERIFY(!h.files.chooser());
     }
 
     void looksAsChosen()

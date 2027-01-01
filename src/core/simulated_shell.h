@@ -59,6 +59,7 @@ public:
     void setPinned(const QString &appId, bool pinned) override;
     void movePinned(const QString &appId, int toIndex) override;
     void performMenuAction(const QString &appId, const QString &actionId) override;
+    bool anyHidden() const override;
 
     void setScreen(QSizeF screen, QRectF workArea) override;
     QSizeF screenSize() const override { return m_screen; }

@@ -97,7 +97,7 @@ Item {
         Image {
             anchors.fill: parent
             opacity: parent.k
-            source: parent.visible ? Sora.wallpaper("blur14", root.width, root.height, Screen.devicePixelRatio) : ""
+            source: parent.visible ? Sora.wallpaper(Sora.picture, "blur14", root.width, root.height, Screen.devicePixelRatio) : ""
         }
         Rectangle {
             anchors.fill: parent

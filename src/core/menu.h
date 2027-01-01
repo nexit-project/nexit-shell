@@ -19,6 +19,13 @@ struct MenuAction {
 
 struct MenuDivider {};
 
+/// How an item is at the moment.
+struct MenuItemState {
+    bool enabled = true;
+    bool checked = false;
+    QString label; ///< Empty: as always.
+};
+
 struct MenuSub;
 using MenuEntry = std::variant<MenuAction, MenuDivider, MenuSub>;
 

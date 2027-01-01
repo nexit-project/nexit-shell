@@ -5,6 +5,7 @@ Item {
 
     required property FilesWindow files
     required property bool focused
+    property bool kind: true        // that column
 
     component Head: Item {
         id: head
@@ -41,14 +42,14 @@ Item {
         color: tone
     }
 
-    readonly property real _kind: width - 10 - 150
+    readonly property real _kind: width - 10 - (kind ? 150 : 0)
     readonly property real _size: _kind - 84
     readonly property real _date: _size - 170
 
     Head { files: root.files; x: 36; width: root._date - x; title: "Name"; sort: FilesWindow.Name }
     Head { files: root.files; x: root._date; width: 170; title: "Date Modified"; sort: FilesWindow.Modified }
     Head { files: root.files; x: root._size; width: 84; title: "Size"; sort: FilesWindow.Size; toRight: true }
-    Head { files: root.files; x: root._kind; width: 150; title: "Kind"; sort: FilesWindow.Kind }
+    Head { visible: root.kind; files: root.files; x: root._kind; width: 150; title: "Kind"; sort: FilesWindow.Kind }
     Rectangle {
         y: 25
         width: parent.width
@@ -98,7 +99,7 @@ Item {
             }
             Cell { x: root._date - 10 + 8; width: 154; text: cell.entry.dateText; tone: cell.dim }
             Cell { x: root._size - 10 + 8; width: 68; text: cell.entry.sizeText; tone: cell.dim; horizontalAlignment: Text.AlignRight }
-            Cell { x: root._kind - 10 + 8; width: 134; text: cell.entry.kindText; tone: cell.dim }
+            Cell { visible: root.kind; x: root._kind - 10 + 8; width: 134; text: cell.entry.kindText; tone: cell.dim }
         }
     }
     Scroller { view: view }

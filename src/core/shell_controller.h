@@ -5,6 +5,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QProcessEnvironment>
 #include <QSet>
 #include <QVariant>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -39,6 +40,8 @@ public:
     using MenuHandler = std::function<bool(const QString &actionId)>;
     /// Return true to keep the windows for now (the app asks the user).
     using CloseGuard = std::function<bool(const QList<int> &windowIds)>;
+    /// nullopt: nothing special about this item.
+    using MenuState = std::function<std::optional<MenuItemState>(const QString &actionId)>;
     using AppAction = std::function<bool(const QString &appId, const QString &actionId)>;
 
     using QObject::QObject;
@@ -94,10 +97,16 @@ public:
     Q_INVOKABLE virtual void launch(const QString &appId) = 0;
     Q_INVOKABLE virtual void activate(const QString &appId) = 0;
     Q_INVOKABLE virtual void quit(const QString &appId) = 0;
+    /// Hide put windows away that Show All brings back.
+    [[nodiscard]] virtual bool anyHidden() const { return false; }
     /// Ends the app without asking; what it has not saved is lost.
     Q_INVOKABLE virtual void forceQuit(const QString &appId) = 0;
     /// Starts any program in a folder; false if that is not possible.
     virtual bool run(const QStringList &argv, const QString &dir);
+    /// What programs that are started here get.
+    [[nodiscard]] virtual QProcessEnvironment environment() const { return QProcessEnvironment::systemEnvironment(); }
+    /// Opens a terminal in a folder; empty if there is none of our own.
+    std::function<void(const QString &dir)> openTerminal;
     virtual int openWindow(const QString &appId, const QString &title = {}, std::optional<QRectF> rect = std::nullopt) = 0;
     virtual void setWindowTitle(int windowId, const QString &title) = 0;
     /// Clicking the empty desktop: the file manager gets the focus without
@@ -150,6 +159,9 @@ public:
     // In-process apps
     void registerMenuHandler(const QString &appId, MenuHandler h) { m_handlers[appId] = std::move(h); }
     void unregisterMenuHandler(const QString &appId) { m_handlers.remove(appId); }
+    /// Says which items can be chosen now; an empty id is the system menu.
+    void registerMenuState(const QString &appId, MenuState s) { m_states[appId] = std::move(s); }
+    void unregisterMenuState(const QString &appId) { m_states.remove(appId); }
     void registerCloseGuard(const QString &appId, CloseGuard g) { m_guards[appId] = std::move(g); }
     void unregisterCloseGuard(const QString &appId) { m_guards.remove(appId); }
     /// Menu actions the UI answers for every app: About, Settings, Help.
@@ -165,6 +177,8 @@ public:
     [[nodiscard]] QVariant snapPreviewVariant() const;
     /// The system menu and those of the focused app.
     [[nodiscard]] QVariantList menus() const;
+    /// The items of one of them, as they are right now.
+    Q_INVOKABLE [[nodiscard]] QVariantList menuItems(int index) const;
     Q_INVOKABLE [[nodiscard]] QVariantMap app(const QString &appId) const;
     Q_INVOKABLE [[nodiscard]] QVariantList appMenus(const QString &appId) const;
     /// Running apps that can be ended.
@@ -181,6 +195,10 @@ protected:
     bool dispatchToInProcessApp(const QString &appId, const QString &actionId) const;
 
 private:
+    [[nodiscard]] std::vector<MenuBarMenu> currentMenus() const;
+    /// With the state of every item, and the open windows.
+    [[nodiscard]] std::vector<MenuBarMenu> menusOf(const AppEntry &app) const;
+    [[nodiscard]] MenuItemState stateOf(const AppEntry &app, const MenuAction &item) const;
     [[nodiscard]] std::optional<SnapPreview> snapAt(int windowId, QPointF p) const;
 
     bool m_appGrid = false;
@@ -188,6 +206,7 @@ private:
     std::set<const QObject *> m_modal;
     std::optional<SnapPreview> m_snapPreview;
     QHash<QString, MenuHandler> m_handlers;
+    QHash<QString, MenuState> m_states;
     QHash<QString, CloseGuard> m_guards;
 };
 

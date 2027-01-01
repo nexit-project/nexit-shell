@@ -1,5 +1,8 @@
 #include "dev_driver.h"
 
+#include "files/files_service.h"
+#include "sora.h"
+
 #include <QFile>
 #include <QGuiApplication>
 #include <QKeySequence>
@@ -53,7 +56,14 @@ int DevDriver::run(const QStringList &words)
     } else if (what == "key"_L1) { key(QEvent::KeyPress, words.value(1)); key(QEvent::KeyRelease, words.value(1)); }
     else if (what == "hold"_L1) key(QEvent::KeyPress, words.value(1));
     else if (what == "let"_L1) key(QEvent::KeyRelease, words.value(1));
-    else if (what == "type"_L1) {
+    else if (what == "launch"_L1) Sora::create(nullptr, nullptr)->shell()->activate(words.value(1));
+    else if (what == "choose"_L1) {
+        ChooserRequest r{.appId = kFilesAppId, .multiple = true, .name = u"untitled.txt"_s};
+        r.kind = words.value(1) == "save"_L1 ? ChooserRequest::SaveFile : words.value(1) == "folder"_L1 ? ChooserRequest::OpenFolder : ChooserRequest::OpenFile;
+        if (r.kind == ChooserRequest::OpenFile) r.filters = {{u"Images"_s, {}, {u"image/*"_s}}, {u"All Files"_s, {u"*"_s}, {}}};
+        r.choices = {{u"encoding"_s, u"Encoding:"_s, {{u"utf8"_s, u"UTF-8"_s}, {u"latin1"_s, u"Latin 1"_s}}, u"utf8"_s}, {u"backup"_s, u"Keep a backup"_s, {}, u"true"_s}};
+        FilesService::create(nullptr, nullptr)->choose(r);
+    } else if (what == "type"_L1) {
         for (const QChar c : words.mid(1).join(u' ')) {
             QKeyEvent e(QEvent::KeyPress, c.toUpper().unicode(), {}, QString(c));
             QCoreApplication::sendEvent(m_window, &e);
@@ -86,6 +96,11 @@ void DevDriver::key(QEvent::Type type, const QString &combination)
         const auto combined = QKeySequence(name)[0];
         code = combined.key();
         mods |= combined.keyboardModifiers();
+    }
+    // The person uses another window meanwhile.
+    if (!m_window->isActive()) {
+        QFocusEvent in(QEvent::FocusIn);
+        QCoreApplication::sendEvent(m_window, &in);
     }
     QKeyEvent e(type, code, mods);
     QCoreApplication::sendEvent(m_window, &e);

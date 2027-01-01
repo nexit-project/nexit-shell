@@ -438,8 +438,18 @@ template<class Pred> void SimulatedShell::hide(Pred which)
     }
 }
 
+bool SimulatedShell::anyHidden() const
+{
+    return std::ranges::any_of(m_windows, [&](const ShellWindow &w) { return w.minimized && m_hidden.contains(w.id); });
+}
+
 void SimulatedShell::performMenuAction(const QString &appId, const QString &actionId)
 {
+    if (actionId.startsWith("window:"_L1)) {
+        const int id = QStringView(actionId).sliced(7).toInt();
+        if (const auto *w = windowById(id)) w->minimized ? restoreWindow(id) : focusWindow(id);
+        return;
+    }
     if (dispatchToInProcessApp(appId, actionId)) return;
     const auto *w = appId == m_focused ? focusedWindow() : topWindowOf(appId);
     const auto top = w ? std::optional(w->id) : std::nullopt;

@@ -247,11 +247,85 @@ QVariant ShellController::snapPreviewVariant() const
     return p ? QVariant(QVariantMap{{u"windowId"_s, p->windowId}, {u"rect"_s, p->rect}}) : QVariant();
 }
 
-QVariantList ShellController::menus() const
+MenuItemState ShellController::stateOf(const AppEntry &app, const MenuAction &item) const
+{
+    MenuItemState s{item.enabled, item.checked, {}};
+    const QString &id = item.id;
+    const auto *w = app.id == focusedAppId() ? focusedWindow() : topWindowOf(app.id);
+    const auto visible = [&](bool own) {
+        return std::ranges::any_of(windows(), [&](const ShellWindow &x) { return !x.minimized && (x.appId == app.id) == own; });
+    };
+    static const QSet<QString> needWindow{u"close_window"_s, u"undo"_s, u"redo"_s, u"cut"_s, u"copy"_s, u"paste"_s, u"select_all"_s};
+    if (id == "minimize"_L1) {
+        s.enabled = w && !w->fullscreen;
+    } else if (id == "zoom"_L1 || id == "snap_left"_L1 || id == "snap_right"_L1) {
+        s.enabled = w && !w->fullscreen && !sizeLimits(w->id).fixed();
+    } else if (id == "enter_fullscreen"_L1) {
+        s.enabled = w && (w->fullscreen || !sizeLimits(w->id).fixed());
+        if (w && w->fullscreen) s.label = u"Exit Full Screen"_s;
+    } else if (id == "hide"_L1) {
+        s.enabled = visible(true);
+    } else if (id == "hide_others"_L1) {
+        s.enabled = visible(false);
+    } else if (id == "show_all"_L1) {
+        s.enabled = anyHidden();
+    } else if (id == "bring_all_to_front"_L1) {
+        s.enabled = visible(true);
+    } else if (needWindow.contains(id) && app.id != kFilesAppId) {
+        s.enabled = w != nullptr;
+    } else if (id == "close_window"_L1) {
+        s.enabled = w != nullptr;
+    }
+    if (const auto of = m_states.value(app.id))
+        if (const auto own = of(id)) {
+            s.enabled = s.enabled && own->enabled;
+            s.checked = own->checked;
+            if (!own->label.isEmpty()) s.label = own->label;
+        }
+    return s;
+}
+
+std::vector<MenuBarMenu> ShellController::menusOf(const AppEntry &app) const
+{
+    auto all = app.menus();
+    std::vector<const ShellWindow *> open;
+    for (const auto &w : windows())
+        if (w.appId == app.id) open.push_back(&w);
+    std::ranges::sort(open, {}, &ShellWindow::id); // they keep their places
+    if (!open.empty() && all.size() > 1) {
+        auto &items = all[all.size() - 2].items; // Window comes before Help
+        items.emplace_back(MenuDivider{});
+        const auto *front = app.id == focusedAppId() ? focusedWindow() : nullptr;
+        for (const auto *w : open) items.emplace_back(MenuAction{u"window:%1"_s.arg(w->id), w->title.isEmpty() ? app.name : w->title, {}, true, w == front});
+    }
+    for (auto &m : all)
+        for (auto &entry : m.items)
+            if (auto *a = std::get_if<MenuAction>(&entry); a && !a->id.startsWith("window:"_L1)) {
+                const auto s = stateOf(app, *a);
+                a->enabled = s.enabled;
+                a->checked = s.checked;
+                if (!s.label.isEmpty()) a->label = s.label;
+            }
+    return all;
+}
+
+std::vector<MenuBarMenu> ShellController::currentMenus() const
 {
     std::vector<MenuBarMenu> all{menus::system(appById(u"store"_s) != nullptr)};
-    for (auto &m : focusedApp().menus()) all.push_back(std::move(m));
-    return toVariant(all);
+    if (const auto of = m_states.value(QString()))
+        for (auto &entry : all.front().items)
+            if (auto *a = std::get_if<MenuAction>(&entry))
+                if (const auto s = of(a->id)) a->enabled = a->enabled && s->enabled;
+    for (auto &m : menusOf(focusedApp())) all.push_back(std::move(m));
+    return all;
+}
+
+QVariantList ShellController::menus() const { return toVariant(currentMenus()); }
+
+QVariantList ShellController::menuItems(int index) const
+{
+    const auto all = currentMenus();
+    return index >= 0 && index < int(all.size()) ? toVariant(all[std::size_t(index)].items) : QVariantList();
 }
 
 QVariantMap ShellController::app(const QString &appId) const
@@ -264,7 +338,7 @@ QVariantMap ShellController::app(const QString &appId) const
 QVariantList ShellController::appMenus(const QString &appId) const
 {
     const auto *a = appById(appId);
-    return a ? toVariant(a->menus()) : QVariantList();
+    return a ? toVariant(menusOf(*a)) : QVariantList();
 }
 
 QVariantList ShellController::quittableApps() const

@@ -11,13 +11,14 @@ Item {
     property real radius: 16
     property real blurSigma: 24
     property color tint: Theme.glass
+    property real solid: 0      // at least this much of the tint, for text on it
     property real elevation: 1 // 0: no shadow
     property var paper: null    // a colour: in a window of it; the wallpaper shines in from around
     property rect paperRect     // that window, seen from here
     readonly property alias sceneRect: probe.sceneRect
     property Item behind: Stage.scene // menus and panels: Stage.desktop
 
-    readonly property real _alpha: Math.min(1, 0.22 + (1 - Theme.transparency) * 0.68)
+    readonly property real _alpha: Math.min(1, Math.max(solid, 0.22 + (1 - Theme.transparency) * 0.68))
     readonly property bool _bare: paper === null && probe.bare && Stage.softWallpaper !== null
 
     BoxShadow {

@@ -10,6 +10,7 @@
 #include <QVariantList>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -87,6 +88,7 @@ class FilesWindow : public QObject {
     Q_PROPERTY(QVariant shown READ shown NOTIFY changed) ///< The entry for a preview, if there is one.
     Q_PROPERTY(nexit::EntryList *entries READ entries CONSTANT)
     Q_PROPERTY(nexit::ColumnList *columns READ columns CONSTANT)
+    Q_PROPERTY(bool choosing READ choosing CONSTANT) ///< Files are only chosen in it: no menus, no drags.
     Q_PROPERTY(int perRow MEMBER perRow) ///< Icons in a row, for the arrow keys.
 
 public:
@@ -116,6 +118,9 @@ public:
     [[nodiscard]] bool canGoBack() const { return !m_back.isEmpty(); }
     [[nodiscard]] bool canGoForward() const { return !m_forward.isEmpty(); }
     [[nodiscard]] bool isSearching() const { return !m_query.isEmpty(); }
+    [[nodiscard]] bool ascending() const { return m_ascending; }
+    [[nodiscard]] bool showsHidden() const { return m_hidden; }
+    [[nodiscard]] bool showsSidebar() const { return m_sidebar; }
     [[nodiscard]] bool loading() const { return !m_cache.contains(m_path); }
     [[nodiscard]] QString renaming() const { return m_renaming; }
     [[nodiscard]] QString status() const;
@@ -125,7 +130,17 @@ public:
     [[nodiscard]] const Selection &selection() const { return m_selection; }
     /// Also in other columns.
     [[nodiscard]] FileList selected() const;
+    /// The folder in front of the person: in the Columns view the last one.
+    [[nodiscard]] QString folder() const { return m_view == Columns && m_columns.count() ? m_columns.columns.back()->path() : m_path; }
     int perRow = 1;
+
+    // In a file chooser
+    /// Only to choose from what `shows` lets through, one or `many` at once.
+    void choose(std::function<bool(const FileEntry &)> shows, bool many);
+    [[nodiscard]] bool choosing() const { return static_cast<bool>(m_shows); }
+    [[nodiscard]] bool manyAtOnce() const { return m_many; }
+    /// `shows` has changed its mind.
+    void refilter();
 
     Q_INVOKABLE void go(const QString &path) { goTo(path, true); }
     void leave(const QString &to) { goTo(to, false); } ///< Not for the history.
@@ -157,6 +172,7 @@ signals:
     void pathChanged();
     /// The keyboard went to this entry.
     void reveal(int index);
+    void clicked(const QString &path);
 
 private:
     void goTo(const QString &path, bool record);
@@ -170,7 +186,7 @@ private:
     void applyPending();
     void stopSearch();
     [[nodiscard]] FileList here() const;
-    [[nodiscard]] FileList sortedList(const FileList &list) const { return sorted(list, static_cast<FileSort>(m_sort), m_ascending); }
+    [[nodiscard]] FileList sortedList(const FileList &list) const;
     Task<> load(QString path);
 
     const Places &m_places;
@@ -178,6 +194,8 @@ private:
     QStack<QString> m_back, m_forward;
     View m_view;
     Sort m_sort;
+    std::function<bool(const FileEntry &)> m_shows;
+    bool m_many = true;
     bool m_hidden, m_ascending = true, m_sidebar = true;
     Selection m_selection;
     QString m_renaming;

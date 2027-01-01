@@ -10,7 +10,7 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "Klara is built with LLVM: use a preset, or -DCMAKE_TOOLCHAIN_FILE=cmake/llvm.cmake")
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick ShaderTools Svg)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Network Qml Quick ShaderTools Svg)
 find_package(Qt6 6.8 QUIET OPTIONAL_COMPONENTS Test WaylandCompositor Widgets)
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -25,15 +25,35 @@ qt_add_library(nexit-core STATIC
     src/core/shell_controller.cpp src/core/shell_controller.h
     src/core/simulated_shell.cpp src/core/simulated_shell.h
     src/core/types.cpp src/core/types.h
+    src/files/disks.h
     src/files/file_entry.cpp src/files/file_entry.h
     src/files/file_ops.cpp src/files/file_ops.h
     src/files/open_with.cpp src/files/open_with.h
     src/files/places.cpp src/files/places.h
     src/files/task.h
+    src/skal/char_width.cpp src/skal/char_width.h
+    src/skal/pty.cpp src/skal/pty.h
+    src/skal/screen.cpp src/skal/screen.h
 )
 target_include_directories(nexit-core PUBLIC src)
 target_compile_options(nexit-core PUBLIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 target_link_libraries(nexit-core PUBLIC Qt6::Core Qt6::Gui Qt6::Qml)
+
+# Disks come and go through Apple's DiskArbitration on nexit.
+set(NEXIT_APPLE "" CACHE PATH "Apple's system layer of nexit; empty: built for another system")
+if(NEXIT_APPLE)
+    if(NOT EXISTS "${NEXIT_APPLE}/usr/include/DiskArbitration/DiskArbitration.h")
+        message(FATAL_ERROR "NEXIT_APPLE is '${NEXIT_APPLE}', which has no DiskArbitration")
+    endif()
+    target_sources(nexit-core PRIVATE src/files/disks_arbitration.cpp)
+    set_source_files_properties(src/files/disks_arbitration.cpp PROPERTIES
+        COMPILE_OPTIONS "-idirafter${NEXIT_APPLE}/usr/include;-fblocks")
+    target_link_directories(nexit-core PUBLIC ${NEXIT_APPLE}/usr/lib/system)
+    target_link_options(nexit-core PUBLIC "LINKER:-rpath,/usr/lib/system" "LINKER:--allow-shlib-undefined")
+    target_link_libraries(nexit-core PUBLIC DiskArbitration CoreFoundation system_dispatch system_blocks)
+else()
+    target_sources(nexit-core PRIVATE src/files/disks_none.cpp)
+endif()
 
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS WaylandScannerTools)
 option(KLARA_WAYLAND "Programs run in the windows" ${Qt6WaylandCompositor_FOUND})
@@ -61,22 +81,33 @@ qt_add_qml_module(klara
         src/app/sora.cpp src/app/sora.h
         src/files/desktop_model.cpp src/files/desktop_model.h
         src/files/entry_list.cpp src/files/entry_list.h
+        src/files/file_chooser.cpp src/files/file_chooser.h
         src/files/files_service.cpp src/files/files_service.h
         src/files/files_window.cpp src/files/files_window.h
         src/files/text_head.cpp src/files/text_head.h
+        src/session/session.cpp src/session/session.h
+        src/skal/box_glyphs.cpp
+        src/skal/skal_keys.cpp src/skal/skal_keys.h
+        src/skal/skal_service.cpp src/skal/skal_service.h
+        src/skal/skal_session.cpp src/skal/skal_session.h
+        src/skal/skal_settings.cpp src/skal/skal_settings.h
+        src/skal/skal_window.cpp src/skal/skal_window.h
+        src/skal/terminal_item.cpp src/skal/terminal_item.h
         src/ui/dock_model.cpp src/ui/dock_model.h
         src/ui/funnel_item.cpp src/ui/funnel_item.h
         src/ui/glass.cpp src/ui/glass.h
         src/ui/icons.cpp src/ui/icons.h
         src/ui/spring.cpp src/ui/spring.h
         src/ui/wallpaper.cpp src/ui/wallpaper.h
+        src/ui/wallpapers.cpp src/ui/wallpapers.h
         src/ui/window_model.cpp src/ui/window_model.h
         src/ui/window_switcher.cpp src/ui/window_switcher.h
 )
 # The generated registration includes headers by their bare name.
-target_include_directories(klara PRIVATE src src/app src/core src/files src/ui)
-target_compile_definitions(klara PRIVATE KLARA_VERSION="${PROJECT_VERSION}")
-target_link_libraries(klara PRIVATE nexit-core Qt6::Quick Qt6::Svg)
+target_include_directories(klara PRIVATE src src/app src/core src/files src/session src/skal src/ui)
+target_compile_definitions(klara PRIVATE KLARA_VERSION="${PROJECT_VERSION}"
+    KLARA_SOURCE_WALLPAPERS="${CMAKE_SOURCE_DIR}/assets/wallpapers")
+target_link_libraries(klara PRIVATE nexit-core Qt6::Network Qt6::Quick Qt6::Svg)
 
 if(KLARA_WAYLAND)
     find_package(Qt6 REQUIRED COMPONENTS WaylandCompositor WaylandScannerTools)
@@ -101,6 +132,12 @@ qt_add_shaders(klara "shaders" PREFIX "/" GLSL "100es,300es,330" HLSL 50 MSL 12
 file(GLOB icons CONFIGURE_DEPENDS assets/icons/*.svg)
 qt_add_resources(klara "icons" PREFIX "/icons" BASE assets/icons FILES ${icons})
 
+file(GLOB fonts CONFIGURE_DEPENDS assets/fonts/*.ttf)
+qt_add_resources(klara "fonts" PREFIX "/fonts" BASE assets/fonts FILES ${fonts})
+
+# Opens a terminal window from a shell, and for programs that need one.
+add_executable(skal src/skal/skal_command.cpp)
+
 # The look of Qt programs. Qt looks for the folder "styles" in QT_PLUGIN_PATH.
 if(TARGET Qt6::Widgets)
     qt_add_library(klarastyle6 MODULE src/style/klarastyle.cpp)
@@ -110,8 +147,8 @@ if(TARGET Qt6::Widgets)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS klara RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY style DESTINATION ${CMAKE_INSTALL_DATADIR}/klara)
+install(TARGETS klara skal RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY style assets/wallpapers DESTINATION ${CMAKE_INSTALL_DATADIR}/klara)
 # The service with which launchd starts it on nexit.
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND CMAKE_CROSSCOMPILING)
     install(FILES session/org.nexit.shell.plist DESTINATION /System/Library/LaunchDaemons)

@@ -9,7 +9,7 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/local/libexec/nexit-session</string>
-		<string>run</string>
+		<string>shell</string>
 		<string>/usr/local/bin/klara</string>
 		<string>--wayland</string>
 		<string>--fullscreen</string>

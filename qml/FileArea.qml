@@ -34,6 +34,8 @@ MouseArea {
         if (!win)
             Files.activateDesktop();
         if (mouse.button === Qt.RightButton) {
+            if (win?.choosing)
+                return;
             if (!selected)
                 _select(false, false);
             Stage.openFilesMenu(win, false, at);
@@ -56,7 +58,7 @@ MouseArea {
             Stage.carrier.move(at);
             return;
         }
-        if (!_ready || Math.hypot(at.x - _from.x, at.y - _from.y) <= 3)
+        if (!_ready || win?.choosing || Math.hypot(at.x - _from.x, at.y - _from.y) <= 3)
             return;
         const all = Files.selection(win);
         _dragging = true;

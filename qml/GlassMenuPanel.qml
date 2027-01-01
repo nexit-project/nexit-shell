@@ -87,6 +87,7 @@ FocusScope {
         anchors.fill: parent
         radius: Theme.menuRadius
         blurSigma: 30
+        solid: 0.72
         behind: Stage.desktop
     }
     HoverHandler {

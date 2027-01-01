@@ -1,6 +1,6 @@
 import QtQuick
 
-// The panel in the middle of the screen: About, Help or Force Quit. A click
+// The panel in the middle of the screen: About, Help, Force Quit or Wallpaper. A click
 // beside it, Esc or Return closes it.
 Item {
     id: root
@@ -41,7 +41,7 @@ Item {
     Rectangle {
         id: sheet
         anchors.centerIn: parent
-        width: root.kind === "help" ? 420 : root.kind === "about" ? 320 : 340
+        width: root.kind === "wallpaper" ? Math.min(694, root.width - 48) : root.kind === "help" ? 420 : root.kind === "about" ? 320 : 340
         height: column.height + 40
         radius: 18
         color: Theme.sheet
@@ -73,7 +73,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 size: 13
                 weight: Font.Bold
-                text: root.kind === "about" ? root.app.name ?? "Klara Desktop Suite" : root.kind === "help" ? "Klara Help" : "Force Quit Applications"
+                text: root.kind === "about" ? root.app.name ?? "Klara Desktop Suite" : root.kind === "help" ? "Klara Help" : root.kind === "wallpaper" ? "Wallpaper" : "Force Quit Applications"
             }
             Item { width: 1; height: 6; visible: message.visible }
             KText {
@@ -84,8 +84,9 @@ Item {
                 wrapMode: Text.WordWrap
                 size: 11.5
                 color: Theme.ink(0xb3)
-                text: root.kind === "about" ? (root.app.id ? root.app.about ?? "" : "A desktop for Linux.")
+                text: root.kind === "about" ? (root.app.id ? root.app.about ?? "" : "The desktop of nexit.")
                     : root.kind === "help" ? "Super is the key with the logo, between Ctrl and Alt."
+                    : root.kind === "wallpaper" ? "Photos from Unsplash carry the name of their photographer."
                     : "If an app does not respond, choose it and click Force Quit. Unsaved changes are lost."
             }
             Item { width: 1; height: 14 }
@@ -113,6 +114,47 @@ Item {
                     height: head ? 29.6 : 18.4
                     KText { y: help.head ? 10 : 2; text: help.modelData.label; size: help.head ? 13 : 12; weight: help.head ? Font.Bold : Font.Normal }
                     KText { y: 2; anchors.right: parent.right; anchors.rightMargin: 8; text: help.modelData.keys ?? ""; size: 12; color: Theme.muted }
+                }
+            }
+            Flickable {
+                id: pictures
+                visible: root.kind === "wallpaper"
+                width: parent.width
+                height: Math.min(grid.height, root.height - 260)
+                contentHeight: grid.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                Grid {
+                    id: grid
+                    columns: Math.max(1, Math.floor((pictures.width + 14) / 166))
+                    spacing: 14
+                    Repeater {
+                        model: pictures.visible ? Sora.wallpapers : []
+                        Item {
+                            id: choice
+                            required property var modelData
+                            width: 152
+                            height: 118
+                            Rectangle {
+                                width: 152
+                                height: 97
+                                radius: 11
+                                color: "transparent"
+                                border.width: 3
+                                border.color: choice.modelData.chosen ? Theme.accent : "transparent"
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 6
+                                    asynchronous: true
+                                    fillMode: Image.PreserveAspectCrop
+                                    sourceSize.width: 280 * Screen.devicePixelRatio
+                                    source: choice.modelData.picture
+                                }
+                            }
+                            KText { y: 101; width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: choice.modelData.name; size: 12 }
+                            MouseArea { anchors.fill: parent; onClicked: Sora.chooseWallpaper(choice.modelData.id) }
+                        }
+                    }
                 }
             }
             Rectangle {
@@ -160,6 +202,7 @@ Item {
                 spacing: 8
                 KlaraButton { visible: root.kind === "force_quit"; text: "Close"; onTapped: Sora.closePanel() }
                 KlaraButton { visible: root.kind === "force_quit"; text: "Force Quit"; primary: true; enabled: quitList.valid !== ""; onTapped: Sora.shell.forceQuit(quitList.valid) }
+                KlaraButton { visible: root.kind === "wallpaper"; text: "Other Picture…"; onTapped: Sora.browseWallpaper() }
                 KlaraButton { visible: root.kind !== "force_quit"; text: "OK"; primary: true; onTapped: Sora.closePanel() }
             }
         }

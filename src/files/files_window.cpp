@@ -124,6 +124,30 @@ QVariant FilesWindow::shown() const
     return m_entries.count() ? QVariant::fromValue(m_entries.entries().first()) : QVariant();
 }
 
+FileList FilesWindow::sortedList(const FileList &list) const
+{
+    if (!m_shows) return sorted(list, static_cast<FileSort>(m_sort), m_ascending);
+    FileList shown;
+    std::ranges::copy_if(list, std::back_inserter(shown), m_shows);
+    return sorted(shown, static_cast<FileSort>(m_sort), m_ascending);
+}
+
+void FilesWindow::choose(std::function<bool(const FileEntry &)> shows, bool many)
+{
+    m_shows = std::move(shows);
+    m_many = many;
+}
+
+void FilesWindow::refilter()
+{
+    for (const auto &c : m_columns.columns) sortColumn(*c);
+    m_entries.set(sortedList(here()));
+    m_selection.paths.removeIf([&](const QString &p) {
+        return !m_entries.has(p) && std::ranges::none_of(m_columns.columns, [&](const auto &c) { return c->entries()->has(p); });
+    });
+    update();
+}
+
 /// Everything that is shown follows from what is known.
 void FilesWindow::update()
 {
@@ -343,9 +367,13 @@ void FilesWindow::search(const QString &text)
 
 void FilesWindow::click(const QString &path, int column, bool toggle, bool range)
 {
-    if (column >= 0) return columnSelect(column, path);
-    m_selection.click(path, m_entries.entries(), toggle, range);
-    selectionChanged();
+    if (column >= 0) {
+        columnSelect(column, path);
+    } else {
+        m_selection.click(path, m_entries.entries(), m_many && toggle, m_many && range);
+        selectionChanged();
+    }
+    emit clicked(path);
 }
 
 void FilesWindow::clearSelection()

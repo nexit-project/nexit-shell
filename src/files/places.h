@@ -13,7 +13,11 @@ enum class Place { Desktop, Home, Documents, Downloads, Pictures, Music, Videos,
 
 /// A disk or another place that is mounted.
 struct Volume {
-    QString name, path;
+    QString name;
+    QString path; ///< Where it is mounted; empty if it is not.
+    QString device; ///< What `DiskSource` knows it by; empty for one that is only a folder.
+    QString disk;   ///< The same for all volumes on one disk.
+    bool ejects = false;
     bool operator==(const Volume &) const = default;
 };
 

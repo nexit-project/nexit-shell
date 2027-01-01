@@ -29,7 +29,7 @@ Item {
         openIndex = index;
         Sora.shell.menuOpen = true;
         Stage.menus.open({
-            items: menus[index].items,
+            items: Sora.shell.menuItems(index),
             anchor: title.mapToItem(null, 0, title.height + 3),
             top: Theme.paneHeight,
             left: () => step(-1),
@@ -65,8 +65,8 @@ Item {
         visible: !root.opaque
         readonly property color tone: root.lightText ? "#000000" : "#ffffff"
         gradient: Gradient {
-            GradientStop { position: 0; color: root.lightText ? "#29000000" : "#29ffffff" }
-            GradientStop { position: 1; color: root.lightText ? "#00000000" : "#00ffffff" }
+            GradientStop { position: 0; color: root.lightText ? "#47000000" : "#8cffffff" }
+            GradientStop { position: 1; color: root.lightText ? "#00000000" : "#33ffffff" }
         }
     }
 

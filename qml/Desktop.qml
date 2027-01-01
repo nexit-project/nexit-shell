@@ -41,8 +41,8 @@ Item {
         easing.bezierCurve: shown ? Theme.easeOutBack : Theme.easeInCubic
     }
 
-    Image { id: soft; visible: false; width: root.width; height: root.height; source: Sora.wallpaper("blur24", width, height, Screen.devicePixelRatio) }
-    Image { id: sharp; visible: false; width: root.width; height: root.height; source: Sora.wallpaper("blur5", width, height, Screen.devicePixelRatio) }
+    Image { id: soft; visible: false; width: root.width; height: root.height; source: Sora.wallpaper(Sora.picture, "blur24", width, height, Screen.devicePixelRatio) }
+    Image { id: sharp; visible: false; width: root.width; height: root.height; source: Sora.wallpaper(Sora.picture, "blur5", width, height, Screen.devicePixelRatio) }
 
     Item {
         id: desktop
@@ -54,7 +54,7 @@ Item {
 
             Image {
                 anchors.fill: parent
-                source: Sora.wallpaper("main", root.width, root.height, Screen.devicePixelRatio)
+                source: Sora.wallpaper(Sora.picture, "main", root.width, root.height, Screen.devicePixelRatio)
             }
             DesktopIcons {
                 anchors.fill: parent
@@ -77,6 +77,9 @@ Item {
         FilesPreview {
             anchors.fill: parent
             visible: !root.shell.appGridOpen
+        }
+        FileChooserLayer {
+            anchors.fill: parent
         }
         FilesPanels {
             anchors.fill: parent
@@ -146,6 +149,9 @@ Item {
     }
     GlassMenus {
         id: menus
+        anchors.fill: parent
+    }
+    SessionLayer {
         anchors.fill: parent
     }
 }

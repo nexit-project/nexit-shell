@@ -66,7 +66,7 @@ private:
     void adoptSize(Client *client);
     void spawn(const AppEntry &app);
     /// For programs in our windows.
-    [[nodiscard]] QProcessEnvironment environment() const;
+    [[nodiscard]] QProcessEnvironment environment() const override;
     void sync();
     [[nodiscard]] QString appFor(const Client &client);
     [[nodiscard]] bool hasWindow(const QString &appId) const;

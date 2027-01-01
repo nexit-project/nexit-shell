@@ -94,7 +94,7 @@ Item {
     }
     Image {
         anchors.fill: parent
-        source: root.visible ? Sora.wallpaper("fade36", root.width, root.height, Screen.devicePixelRatio) : ""
+        source: root.visible ? Sora.wallpaper(Sora.picture, "fade36", root.width, root.height, Screen.devicePixelRatio) : ""
     }
     Rectangle {
         anchors.fill: parent
